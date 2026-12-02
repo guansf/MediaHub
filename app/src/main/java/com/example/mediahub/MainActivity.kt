@@ -82,10 +82,21 @@ class MainActivity : ComponentActivity() {
 
         AppState.init()
 
-        val channels = PlaylistParser.parse(MockData.mockPlaylist())
+        // 自定义订阅源优先：填过地址就用上次成功拉取的原文还原频道（离线也能起），
+        // 否则退回内置演示源。原文为空（首次设置还没拉成功）也退回演示源。
+        val liveStore = LiveSourceStore.get(this)
+        val customRaw = if (liveStore.hasCustom()) liveStore.raw() else ""
+        val channels = if (customRaw.isNotBlank()) {
+            PlaylistParser.parse(customRaw).ifEmpty { PlaylistParser.parse(MockData.mockPlaylist()) }
+        } else {
+            PlaylistParser.parse(MockData.mockPlaylist())
+        }
         channelCount = channels.size
         val epg = EpgRepository().apply { load(MockData.mockEpgXml()) }
-        Log.i(TAG, "[CHECK] channels parsed: ${channels.size}")
+        Log.i(
+            TAG,
+            "[CHECK] channels parsed: ${channels.size} source=${if (liveStore.hasCustom()) "自定义:${liveStore.url()}" else "演示"}",
+        )
         Log.i(TAG, "[CHECK] channel groups: ${channels.map { it.group }.distinct()}")
 
         // 杀进程重进：上次看的直播台自动选中。URL 优先匹配，其次按频道名兜底。
@@ -127,6 +138,10 @@ class MainActivity : ComponentActivity() {
                     onOpenConfig = {
                         Log.i(TAG, "[CHECK] open config screen")
                         startActivity(Intent(this@MainActivity, ConfigActivity::class.java))
+                    },
+                    onOpenLiveSource = {
+                        Log.i(TAG, "[CHECK] open live source screen")
+                        startActivity(Intent(this@MainActivity, LiveSourceActivity::class.java))
                     },
                     onPlay = { channel ->
                         Log.i(TAG, "[CHECK] play channel=${channel.name} url=${channel.primaryUrl}")
@@ -233,6 +248,7 @@ fun MainScreen(
     onChannelCount: (Int) -> Unit,
     onOpenVod: () -> Unit,
     onOpenConfig: () -> Unit,
+    onOpenLiveSource: () -> Unit,
     onResumePlay: (WatchRecord) -> Unit,
     onPlay: (Channel) -> Unit,
     onCatchup: (Channel, com.example.mediahub.core.model.Program) -> Unit,
@@ -556,6 +572,13 @@ fun MainScreen(
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("线路", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Spacer(Modifier.padding(horizontal = 4.dp))
+                        OutlinedButton(
+                            onClick = onOpenLiveSource,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("直播源", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
