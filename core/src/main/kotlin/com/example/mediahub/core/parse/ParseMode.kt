@@ -10,6 +10,7 @@ enum class ParseMode(val tvboxType: Int) {
     WEBVIEW_SNIFF(2), // WebView 嗅探
     JAR(3),           // JAR 扩展解析器
     AGGREGATE(4),     // 聚合解析
+    SHARE_PAGE(5),    // 分享页 HTML 里直接嵌 m3u8（不走解析接口，也不发独立视频请求）
 
     ;
 

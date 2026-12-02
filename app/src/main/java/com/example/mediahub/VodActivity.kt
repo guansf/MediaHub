@@ -122,6 +122,17 @@ class VodActivity : ComponentActivity() {
         Log.i(TAG, "[CHECK] parsers registered: ${dispatcher.resolverNames}")
         refreshFavorites()
 
+        // 真机端到端验证入口：adb 启动时带 verifyConfigUrl + verifyVodId，
+        // 自动加载真实源、取详情、把每条线路第一集过一遍 ParseDispatcher，
+        // 全程日志用 [VERIFY] 前缀。不依赖屏幕点击（MIUI 的 input 注入时好时坏）。
+        val verifyUrl = intent.getStringExtra("verifyConfigUrl")
+        if (!verifyUrl.isNullOrBlank() && savedInstanceState == null) {
+            Log.i(TAG, "[VERIFY] auto verify begin config=$verifyUrl")
+            lifecycleScope.launch {
+                runParseVerification(verifyUrl, intent.getStringExtra("verifyVodId").orEmpty())
+            }
+        }
+
         setContent {
             MaterialTheme {
                 VodScreen(
@@ -770,6 +781,61 @@ class VodActivity : ComponentActivity() {
         } catch (e: Exception) {
             Log.e(TAG, "[CHECK] real source failed: ${e.message}")
             "加载失败：${e.message}"
+        }
+    }
+
+    /**
+     * 解析链路端到端验证（仅 adb intent 触发，不在 UI 暴露）。
+     *
+     * 走的是 App 正常路径的同一套组件：AppState.loadRealSource → spider.detailContent →
+     * spider.playerContent → dispatcher.dispatch，只是把结果打到 logcat 而不直接开播放器。
+     * 这样验证的是「真实站线路 → 分享页 → m3u8」这条此前只在单测里跑过的链路。
+     */
+    private suspend fun runParseVerification(configUrl: String, vodId: String) = withContext(Dispatchers.IO) {
+        try {
+            AppState.loadRealSource(configUrl, this@VodActivity)
+            Log.i(TAG, "[VERIFY] source ready real=${AppState.isReal} parsers=${AppState.source.dispatcher.resolverNames}")
+
+            val spider = AppState.source.spider
+            val dispatcher = AppState.source.dispatcher
+            // 没指定 id 就用片单第一条，避免把真实 id 硬编码进 App
+            val targetId = vodId.ifBlank {
+                spider.homeContent().firstOrNull()?.id.orEmpty()
+            }
+            if (targetId.isBlank()) {
+                Log.e(TAG, "[VERIFY] no vod id available")
+                return@withContext
+            }
+            val detail = spider.detailContent(targetId)
+            if (detail == null) {
+                Log.e(TAG, "[VERIFY] detail null id=$targetId")
+                return@withContext
+            }
+            Log.i(TAG, "[VERIFY] detail name=${detail.vod.name} id=$targetId lines=${detail.lines.size}")
+
+            detail.lines.forEachIndexed { li, line ->
+                val episode = line.episodes.firstOrNull() ?: return@forEachIndexed
+                val content = spider.playerContent(line.flag, episode.url)
+                val needParse = dispatcher.needParse(content, line.flag)
+                Log.i(
+                    TAG,
+                    "[VERIFY] line=$li flag=${line.flag} needParse=$needParse parse=${content.parse} " +
+                        "url=${content.url.take(120)}",
+                )
+                try {
+                    val result = dispatcher.dispatch(content, line.flag)
+                    Log.i(
+                        TAG,
+                        "[VERIFY] line=$li OK mode=${result.mode} via=${result.via} " +
+                            "url=${result.url.take(160)} headers=${result.headers.keys}",
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "[VERIFY] line=$li FAIL ${e.javaClass.simpleName}: ${e.message}")
+                }
+            }
+            Log.i(TAG, "[VERIFY] done")
+        } catch (e: Exception) {
+            Log.e(TAG, "[VERIFY] aborted ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 

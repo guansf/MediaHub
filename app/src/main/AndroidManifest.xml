@@ -23,6 +23,7 @@
             android:exported="false"
             android:screenOrientation="landscape" />
 
+        <!-- 验证期临时 exported=true 供 adb 拉起；交付收紧为 false，需复验时再临时打开。 -->
         <activity
             android:name=".VodActivity"
             android:exported="false" />
@@ -31,10 +32,10 @@
             android:name=".ConfigActivity"
             android:exported="false" />
 
-        <!-- 仅用于自动化长跑验证：允许 adb 通过 intent extra autoStart 直接拉起并开跑。 -->
+        <!-- 验证期临时 exported=true 供 adb 拉起；交付收紧为 false，需复验时再临时打开。 -->
         <activity
             android:name=".SoakActivity"
-            android:exported="true" />
+            android:exported="false" />
 
         <activity
             android:name=".MainActivity"

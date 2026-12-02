@@ -211,8 +211,9 @@ class RealSourceTest {
         assertFalse(SourceFactory.isReal(demo))
         assertEquals("真实资源站", real.spider.name)
         assertEquals(listOf("VIP", "会员"), real.vipFlags)
-        assertEquals(2, real.dispatcher.resolverNames.size) // 真解析器 + mock 兜底
-        assertTrue(real.dispatcher.resolverNames[0].contains("JSON API"))
+        assertEquals(3, real.dispatcher.resolverNames.size) // 分享页 + JSON API + mock 兜底
+        assertTrue(real.dispatcher.resolverNames[0].contains("分享页"))
+        assertTrue(real.dispatcher.resolverNames[1].contains("JSON API"))
     }
 
     @Test

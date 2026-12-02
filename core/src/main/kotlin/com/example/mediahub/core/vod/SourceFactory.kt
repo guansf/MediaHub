@@ -8,6 +8,7 @@ import com.example.mediahub.core.parse.JsonApiParseResolver
 import com.example.mediahub.core.parse.MockParseResolver
 import com.example.mediahub.core.parse.ParseDispatcher
 import com.example.mediahub.core.parse.ParseResolver
+import com.example.mediahub.core.parse.SharePageParseResolver
 import com.example.mediahub.core.parse.SniffBridge
 import com.example.mediahub.core.parse.WebViewSniffResolver
 
@@ -74,17 +75,19 @@ object SourceFactory {
         flags: Set<String>,
         sniffBridge: SniffBridge? = null,
     ): List<ParseResolver> {
+        // 分享页解析器排在 JSON API 之前：真实采集站的分享页地址（/share/<hash>）
+        // 若先送到 parse 接口，本地 mock 会返回一个不相干的测试地址，把真正嵌在
+        // 页面 HTML 里的 m3u8 挡掉。它的 canHandle 只认页面形态，不会抢直链。
+        val sharePage = if (http != null) listOf(SharePageParseResolver(http, vipFlags = flags)) else emptyList()
         val real = if (http != null) {
             endpoints.filter { it.isNotBlank() }.map { endpoint ->
                 JsonApiParseResolver(endpointTemplate = endpoint, http = http, vipFlags = flags)
             }
         } else emptyList()
-        // WebView 嗅探排在 JSON API 之后：先用轻量的接口解析，接口返回网页（parse=1）
-        // 时才落到嗅探。但 canHandle 两者都返回 true，所以这里只在「没有 JSON 接口」
-        // 或需要兜底时才有机会——真实站点通常配了 parse 接口，嗅探作为最后一环。
+        // WebView 嗅探作为更重的兜底：接口和分享页源码都抠不出时才启 WebView。
         val sniff = if (sniffBridge != null) listOf(WebViewSniffResolver(sniffBridge, vipFlags = flags)) else emptyList()
         // 始终保留 mock 兜底：真实解析接口全挂时仍能走通链路，避免 UI 崩在无人接手
-        return real + sniff + listOf(MockParseResolver())
+        return sharePage + real + sniff + listOf(MockParseResolver())
     }
 
     /** 供 UI 展示：当前源是真实站还是演示站。 */
