@@ -86,7 +86,8 @@ class LiveSourceActivity : ComponentActivity() {
                 loadError.value = null
                 Log.i(
                     TAG,
-                    "[LIVESRC] OK url=$url channels=${result.channels.size} " +
+                    "[LIVESRC] OK url=$url source=${result.sourceName.ifEmpty { "列表直链" }} " +
+                        "live=${result.liveUrl} channels=${result.channels.size} " +
                         "groups=${result.channels.map { it.group }.distinct()} first=${result.channels.firstOrNull()?.name}",
                 )
                 goHome()
@@ -132,7 +133,8 @@ fun SourceConfigScreen(
         ) {
             Text("自定义直播订阅", style = MaterialTheme.typography.titleMedium)
             Text(
-                "填 m3u / txt / json 订阅地址，打开后应能看到频道列表。网页导航地址不行。",
+                "支持两种地址：① 直播列表（m3u / txt，打开是 #EXTM3U 或「频道名,地址」）；" +
+                    "② 影视仓 / TVBox 的「配置地址」（会自动从 lives 里拆出直播源）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray,
             )
