@@ -1,0 +1,12 @@
+{
+  "_note": "模拟配置源下发的数据密钥：每条都带 demo-root 的签名背书，缺签名或签名不符一律拒绝安装。",
+  "keys": [
+    {
+      "keyId": "demo-2026a",
+      "publicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0QypcEzPrpWSq44dSAxEyim2TSW9zalOy3BFCq125TyQZUh0aJnh17px7Nn62vWCl+TWWmKIl+JirCN4XhcBIxVGGf5o9LW7DczZ+cFy88hc3FZTENDk/yelE9rkGx06bHfSPZKamnKe8VLtOWLtuD5tgg/Jb14hkhC7Q3mQlPTHYf51jIdQYsSRN647O/BBlk56xqWjwpZgQSRltGuUoGR20ySw6LuGHUhvDvl0/bu0Zmiw6hiTsmQwI5RWC+cHjkG8IhFvfHP0fQVHUrczkB6YaJ8Cy9K4gaGcbI2eP1cb2kxSM4R3HHVYhJ4pg8J9YxTQJRG7T6ZGd2/2xzFe3QIDAQAB",
+      "notBefore": 0,
+      "notAfter": 0,
+      "approval": "DckiOia7eEKgLLBVsqAr/sz3lKDidwfEDB6DGV5nJosdtu+KAj+ctFoSB0U43mMLFvvOG0mqDPl1RVYJczkEBIgtwWiC82A+1LhdRxCb/uISSPNKNpGIKsq5spcBbaQiDgEdyT6lC8BSVNIQKriIIJeZ1CMgzDLDYo4lm9ENQ7RTrWEpe8WbMxr4y3a2HsvLHjbBh2mBtYvJptL9Lanku5+ToJHGWSk7hqoLfjt9ycrqjNGLZuR7UxRje/u6//gzwrPz3ylwmYkMGIfgwhoB0ZUA1AVZEWiP3ni7jSgBUtVz9IXioN3Ki2TFgBraClD3ARnXkIILwMto7VmbdIkD7w=="
+    }
+  ]
+}

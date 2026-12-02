@@ -1,0 +1,42 @@
+# ===== Gradle / Kotlin 本地缓存与构建产物（全部可重建，不入库、不迁移） =====
+.gradle/
+.kotlin/
+build/
+**/build/
+gradle-app.setting
+.gradle-cache/
+
+# ===== 本机环境配置：含 SDK 绝对路径，每台电脑都不同 =====
+local.properties
+
+# ===== 过程日志与临时产物 =====
+*.log
+*.apk
+*.ap_
+*.aab
+*.hprof
+*.tmp
+*.part
+
+# ===== IDE / 系统文件 =====
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+Thumbs.db
+
+# ===== Android 本地捕获与原生构建缓存 =====
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 注意：app/src/main/assets/spiders/*.jar 与 *.zip 是演练资产，
+# 已随源码提供，故意不忽略——新机解压后无需重新生成即可点演练按钮。
+
+# ===== release 签名密钥（生成一次即长期保管；丢失后已装用户无法升级） =====
+# 不要让 p12/jks 入库，也不要把口令写进 build.gradle.kts。
+keystore/
+*.jks
+*.p12
+*.keystore

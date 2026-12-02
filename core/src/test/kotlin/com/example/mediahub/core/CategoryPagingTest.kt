@@ -1,0 +1,167 @@
+package com.example.mediahub.core
+
+import com.example.mediahub.core.dynamic.DynamicSpider
+import com.example.mediahub.core.dynamic.DynamicSpiderAbi
+import com.example.mediahub.core.net.HttpGet
+import com.example.mediahub.core.vod.JsonApiSpider
+import com.example.mediahub.core.vod.MockSpider
+import com.example.mediahub.core.vod.VodCategory
+import com.example.mediahub.core.vod.VodPage
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * 分类浏览 + 分页的单测。
+ *
+ * 这一层的核心不是「翻页能不能翻」，而是**分类 id 到底传了什么**：
+ * 真实采集站只认 `type_id`，把分类名当 `t` 传一律返回空列表 ——
+ * 这种错误不抛异常、不报错，界面只是安静地空着，所以在单测里把 URL 钉死。
+ */
+private class PagedHttp(private val handler: (String) -> String) : HttpGet {
+    val calls = mutableListOf<String>()
+    override fun get(url: String, headers: Map<String, String>): String {
+        calls += url
+        return handler(url)
+    }
+}
+
+class CategoryPagingTest {
+
+    private val api = "https://api.example.com/vod"
+
+    /** 苹果CMS 的 class 是父子树；父分类（电影片/连续剧）在多数站上查不出内容。 */
+    private val classJson = """
+        {"code":1,"page":1,"pagecount":1,"total":5,
+         "class":[
+           {"type_id":1,"type_pid":0,"type_name":"电影片"},
+           {"type_id":6,"type_pid":1,"type_name":"动作片"},
+           {"type_id":11,"type_pid":1,"type_name":"剧情片"},
+           {"type_id":2,"type_pid":0,"type_name":"连续剧"},
+           {"type_id":13,"type_pid":2,"type_name":"国产剧"}
+         ],
+         "list":[{"vod_id":9,"vod_name":"某片","type_name":"动作片"}]}
+    """.trimIndent()
+
+    private fun pageJson(count: Int, page: Int = 1, pageCount: Int = 0, total: Int = 0): String {
+        val items = (1..count).joinToString(",") { i ->
+            """{"vod_id":$i,"vod_name":"片$i","type_name":"剧情片"}"""
+        }
+        val extra = if (pageCount > 0) ""","pagecount":$pageCount,"total":$total,"page":$page""" else ""
+        return """{"code":1,"list":[$items]$extra}"""
+    }
+
+    @Test
+    fun `分类表取自 ac=list 并剔除查不出内容的父分类`() {
+        val http = PagedHttp { classJson }
+        val spider = JsonApiSpider(api, http)
+
+        val cats = spider.loadCategories()
+
+        assertEquals(
+            listOf(VodCategory("6", "动作片"), VodCategory("11", "剧情片"), VodCategory("13", "国产剧")),
+            cats,
+            "父分类（有子节点）必须剔除，否则分类条上会出现点了必定空的格子",
+        )
+        assertTrue("ac=list" in http.calls.first(), "class 只在 ac=list 的响应里")
+        assertEquals(cats, spider.categories, "取过一次之后要缓存，不能每帧都发请求")
+    }
+
+    @Test
+    fun `分类翻页按 type_id 与 pg 请求并解析 pagecount`() {
+        val http = PagedHttp { pageJson(20, page = 3, pageCount = 998, total = 19954) }
+        val spider = JsonApiSpider(api, http)
+
+        val page = spider.categoryPage(VodCategory("11", "剧情片"), 3)
+
+        val url = http.calls.single()
+        assertTrue("t=11" in url, "必须传 type_id，传分类名真实站一律返回空: $url")
+        assertTrue("pg=3" in url, "页码要带上去: $url")
+        assertTrue("ac=videolist" in url)
+        assertEquals(20, page.items.size)
+        assertEquals(998, page.pageCount)
+        assertEquals(19954, page.total)
+        assertEquals(3, page.page)
+        assertTrue(page.hasMore)
+    }
+
+    @Test
+    fun `站点不报 pagecount 时按每页是否装满推断还有没有下一页`() {
+        val full = JsonApiSpider(api, PagedHttp { pageJson(20) }).categoryPage(VodCategory("6", "动作片"), 1)
+        assertTrue(full.hasMore, "装满一页就当还有下一页，猜错的代价只是多点一次拿到空页")
+
+        val partial = JsonApiSpider(api, PagedHttp { pageJson(7) }).categoryPage(VodCategory("6", "动作片"), 1)
+        assertFalse(partial.hasMore, "没装满说明到底了")
+    }
+
+    @Test
+    fun `最后一页与空页都不再显示加载更多`() {
+        assertFalse(VodPage(emptyList(), page = 3, pageCount = 3).hasMore, "page 等于 pageCount 是最后一页")
+        assertTrue(VodPage(emptyList(), page = 2, pageCount = 3).hasMore)
+        assertFalse(VodPage(emptyList(), page = 2).hasMore, "空页永远视为到底，否则会无限请求")
+        assertFalse(VodPage(List(20) { com.example.mediahub.core.model.Vod("$it", "n$it", "c") }, 1, 1).hasMore)
+    }
+
+    @Test
+    fun `分类表取不到时不影响片单`() {
+        val http = PagedHttp { url ->
+            if ("ac=list" in url) throw IllegalStateException("该站不支持 ac=list") else pageJson(2)
+        }
+        val spider = JsonApiSpider(api, http)
+
+        assertEquals(emptyList(), spider.loadCategories(), "连片单都还没拿到时只能返回空，让 UI 隐藏分类条")
+        assertEquals(2, spider.homeContent().size, "分类表挂了不能拖垮片单")
+    }
+
+    @Test
+    fun `videolist 自带 class 时不必再发 ac=list`() {
+        val withClass = """{"class":[{"type_id":7,"type_pid":0,"type_name":"喜剧片"}],
+            "list":[{"vod_id":1,"vod_name":"片1","type_name":"喜剧片"}]}"""
+        val http = PagedHttp { withClass }
+        val spider = JsonApiSpider(api, http)
+
+        spider.homeContent()
+        val cats = spider.loadCategories()
+
+        assertEquals(listOf(VodCategory("7", "喜剧片")), cats)
+        assertEquals(1, http.calls.size, "首页响应里已经有 class，不该再打一次 ac=list")
+    }
+
+    @Test
+    fun `动态源把 tid 与页码原样透传给脚本`() {
+        val seen = mutableListOf<Pair<String, Int>>()
+        val abi = object : DynamicSpiderAbi {
+            override fun init(ext: String) = Unit
+            override fun home() = """{"class":[{"type_id":"7","type_name":"喜剧片"}],"list":[]}"""
+            override fun category(tid: String, page: Int): String {
+                seen += tid to page
+                return pageJson(20, page = page, pageCount = 5, total = 100)
+            }
+            override fun detail(id: String) = ""
+            override fun search(keyword: String) = ""
+            override fun player(flag: String, url: String) = ""
+        }
+        val spider = DynamicSpider(abi, "分页脚本")
+
+        val page = spider.categoryPage(VodCategory("7", "喜剧片"), 4)
+
+        assertEquals(listOf("7" to 4), seen, "脚本的 category(tid,page) 两个参数都要按顺序给")
+        assertEquals(5, page.pageCount)
+        assertEquals(100, page.total)
+        assertTrue(page.hasMore)
+    }
+
+    @Test
+    fun `演示源也能翻页且页边界正确`() {
+        val spider = MockSpider()
+        // 演示片单里「电影」有两条，页大小 2，正好一整页
+        val first = spider.categoryPage(VodCategory.ofName("电影"), 1)
+        assertEquals(2, first.items.size)
+        assertEquals(1, first.pageCount)
+        assertFalse(first.hasMore)
+
+        val second = spider.categoryPage(VodCategory.ofName("电影"), 2)
+        assertEquals(0, second.items.size, "越界页返回空列表而不是异常")
+    }
+}

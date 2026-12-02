@@ -1,0 +1,21 @@
+# 复制本文件为 local.properties，并把 sdk.dir 改成你本机的 Android SDK 路径。
+# Windows 路径用正斜杠或双反斜杠；Mac/Linux 用正斜杠。
+# 例（Windows）：sdk.dir=D:/AndroidDev/sdk
+# 例（Mac/Linux）：sdk.dir=/Users/you/Library/Android/sdk
+sdk.dir=D:/AndroidDev/sdk
+
+# 本机 mock 服务地址（android-verify/mock_site_server.py）。给完整 URL，含路径。
+# 用 127.0.0.1 时需配合 adb reverse tcp:8765 tcp:8765。
+# mock.site.url=http://127.0.0.1:8765/tv-public.json
+
+# ===== release 签名 =====
+# 生成密钥（PKCS12，有效期 10000 天）：
+#   keytool -genkeypair -keystore keystore/mediahub-release.p12 -storetype PKCS12 \
+#     -alias mediahub -keyalg RSA -keysize 2048 -validity 10000 \
+#     -dname "CN=MediaHub, OU=Mobile, O=MediaHub, L=Beijing, ST=Beijing, C=CN"
+# 四个键缺任意一项，assembleRelease 会退回 debug 自签（能装，但不能对外分发）。
+# 口令不要提交到仓库，也不要写进构建脚本。
+# release.store.file=keystore/mediahub-release.p12
+# release.store.password=
+# release.key.alias=mediahub
+# release.key.password=

@@ -1,0 +1,9 @@
+{
+  "_note": "内置信任根（随 APK 分发）。只给密钥条目背书，不直接签脚本；换根钥必须发版。",
+  "keys": [
+    {
+      "keyId": "demo-root",
+      "publicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwMqqBiYSAZ7BscMCzXoLM0bOISfMQaaaHhq0UTqmZ1L2022w0pf7Jo8c8J+tfKkLvu9WnUDsHQIOLXi2UAoReiQQJ/dP+QJH5yoN7cUtJLj7k0J21XIukcjAC7n3Hy8rL/gFnYPvvoy2Isp5gUIH6zfMZkYF/8TMYSUjNmmuQaG0L/yYxEuKNuDUdnxYjrRcfBtsnJP0+VQuMsJBWAQGgHzVi7V9eJ5dJc9IISM/jQAfHocVbXKdqH5FLc+UGmYpvO0ZARAjjZ/fY+QngdGrRHF7aKT7K7BYC+nn2c56cQwDJ32W+tkotxLkU8Fh5bVf/2T+PwVHMhIYpsOVd5tdAwIDAQAB"
+    }
+  ]
+}
