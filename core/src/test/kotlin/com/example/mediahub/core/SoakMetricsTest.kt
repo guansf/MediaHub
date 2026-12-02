@@ -95,9 +95,58 @@ class SoakMetricsTest {
 
     @Test
     fun `config estimates plausible duration`() {
-        val config = SoakConfig(switchRounds = 50, dwellMillis = 6_000, holdMinutes = 54)
-        // 50 * (6000 + 1200) = 360000ms = 6 分钟；加 54 分钟 = 60 分钟
+        val config = SoakConfig()
+        // 默认：50 * (6000 + 1200) = 6 分钟换台 + 180 分钟长稳
+        assertEquals(180, config.holdMinutes)
         assertEquals(6, (config.switchPhaseMillis / 60_000L).toInt())
-        assertEquals(60, (config.totalMillis / 60_000L).toInt())
+        assertEquals(186, (config.totalMillis / 60_000L).toInt())
+    }
+
+    @Test
+    fun `long run late plateau passes even when early cache fill inflates total`() {
+        // 前 60 分钟缓存填充 +120MB，之后 2 小时几乎不动：总量 126MB 按小时 42MB，
+        // 但尾部斜率约 0，属于缓存到顶而非泄漏。
+        val samples = listOf(
+            sample(0, 100), sample(1800, 160), sample(3600, 220),
+            sample(5400, 223), sample(7200, 225), sample(9000, 225), sample(10800, 226),
+        )
+        val report = MemoryTrend.analyzeLongRun(samples, warmup = 0)!!
+        assertEquals(3.0, report.hours, 0.01)
+        assertTrue(report.tailConverged, "尾部应判收敛")
+        assertEquals(SoakVerdict.PASS, report.verdict)
+        assertEquals(226, report.lastPssKb / 1024)
+    }
+
+    @Test
+    fun `long run steady linear growth is warned even below absolute threshold`() {
+        // 每小时稳定 +30MB，3 小时总增长 90MB：一小时口径会放过，但尾部斜率不收敛。
+        val samples = listOf(
+            sample(0, 100), sample(1800, 115), sample(3600, 130), sample(5400, 145),
+            sample(7200, 160), sample(9000, 175), sample(10800, 190),
+        )
+        val report = MemoryTrend.analyzeLongRun(samples, warmup = 0)!!
+        assertEquals(30.0, report.growthMbPerHour, 1.0)
+        assertEquals(30.0, report.tailSlopeMbPerHour, 1.0)
+        assertTrue(!report.tailConverged)
+        assertEquals(SoakVerdict.WARN, report.verdict)
+    }
+
+    @Test
+    fun `long run high growth with flat tail degrades one level`() {
+        val samples = listOf(
+            sample(0, 100), sample(1800, 300), sample(3600, 360),
+            sample(5400, 365), sample(7200, 366), sample(9000, 366), sample(10800, 366),
+        )
+        val report = MemoryTrend.analyzeLongRun(samples, warmup = 0)!!
+        assertTrue(report.growthMbPerHour >= 80.0, "归一化后应落到 FAIL 区间")
+        assertTrue(report.tailConverged)
+        assertEquals(SoakVerdict.WARN, report.verdict, "尾部已平台，FAIL 降一档")
+    }
+
+    @Test
+    fun `long run keeps original verdict when too short to measure slope`() {
+        val report = MemoryTrend.analyzeLongRun(listOf(sample(0, 100), sample(60, 105)))!!
+        assertEquals(0.0, report.hours, 0.001, "短样本不进入长跑判定")
+        assertEquals(SoakVerdict.PASS, report.verdict)
     }
 }

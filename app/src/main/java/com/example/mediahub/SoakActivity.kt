@@ -46,6 +46,8 @@ class SoakActivity : ComponentActivity() {
 
         val channels = PlaylistParser.parse(MockData.mockPlaylist())
         Log.i(TAG, "[CHECK] soak screen open channels=${channels.size} runnerRunning=${SoakRunner.running}")
+        // 长跑用 adb 直接拉起并开跑，避免依赖屏幕坐标（MIUI 的 input 注入时好时坏）。
+        val autoStart = intent.getBooleanExtra("autoStart", false) && savedInstanceState == null
 
         setContent {
             MaterialTheme {
@@ -68,6 +70,10 @@ class SoakActivity : ComponentActivity() {
                     onStop = { SoakRunner.stop("手动停止") },
                 )
             }
+        }
+        if (autoStart) {
+            Log.i(TAG, "[SOAK] autoStart via intent, hold=${SoakRunner.currentConfig.holdMinutes}min")
+            SoakRunner.start(this, channels)
         }
     }
 

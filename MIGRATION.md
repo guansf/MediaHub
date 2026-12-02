@@ -198,7 +198,7 @@ python tools/pack_migration.py [可选输出路径]
 3. **设备矩阵单一**：全部真机证据来自 Xiaomi MI 6 / Android 9 / arm64-v8a。手机端用户系统普遍更新，**Android 10~14 一台都没跑过**。2026-12-02 补齐了静态侧：`android-verify/static_compat_check.py` 15 项全 PASS（分区存储路径、PendingIntent mutability、`exported`、通知权限声明与 SDK 分支、前台服务类型、合并后 Manifest、ABI、lint `NewApi`），并反编译确认 Media3 1.5.1 在 API 29+ 带 `type=mediaPlayback` 调 `startForeground`。**仍需 13/14 真机**：通知权限首次弹窗的允许/拒绝路径、Android 14 后台前台服务豁免、授权后通知条是否出现；`abiFilters` 只保留 `arm64-v8a`（Chaquopy 17 起无 32 位运行时），armeabi-v7a 老机器装不上，无解。见清单第 19 节。
 4. ~~真实站播放置信度~~ → **已完成（2026-12-02）**：手机侧直连真实站，从分享页 `/share/<hash>` 的 HTML 里提取到真实 m3u8，用 `am start-foreground-service` 投喂 release 包的 `PlaybackService`（本来就是 `exported=true`，无需改 Manifest / 出 debug 包）。三次复现 `BUFFERING → READY → PLAYING`，media_session 位置 7536 → 10327 → 14454ms、时长 47:20，`progress saved` + `history recorded` 落盘正常。结论：播放器吃真实站 HLS 没问题，真正的缺口是「分享页 → m3u8」解析（当前 `ParseDispatcher` 只注册 `MockParseResolver`，VIP 线路永远返回本地测试视频）。见清单第 20 节 / 报告第三十一轮。
 5. ~~公网站分类分页缺一次完整设备侧链路~~ → **已完成（2026-12-02）**：设备直连 `api.ffzyapi.com`（数字 `type_id`），点播页「加载真实源」后 `mode=REAL`，`vod categories=27`；动作片 `id=6` 第 1/2 页各 20 条、`pagecount=231 total=4604`，喜剧片 `id=7` 第 1 页 20 条、`pagecount=361`；界面页码与页脚同步。mock 服务日志无任何分页请求，证明设备确实直连公网而非本地假数据。空分类/到底提示仍只有 mock 站证据（公网无空分类样本、231 页翻不到底）。见清单第 21 节 / 报告第三十二轮。
-6. **长稳曲线**：只跑过 1 小时（growth +33MB 判 PASS，但后 39 分钟约 31MB/h 线性上涨，非平台期）。
+6. ~~**长稳曲线**~~ → **已完成（2026-12-02）**：首跑 1 小时的「31MB/h 线性上涨」在 3 小时尺度上被证伪 —— 全程锯齿状震荡，PSS 63~84MB、窗口均值 70.6→74.1MB（约 1.4MB/h），尾部斜率 0.98MB/h，判 PASS 且 converged=true，0 崩溃/ANR。增长是播放器循环重建的缓存填充，有回落有上限，不是泄漏；hprof 定性不再必要。判定逻辑同步升级为按采样时长归一化 + 尾部斜率收敛（`analyzeLongRun`）。见 `android-verify/soak_3h_report.txt`。
 
 > **已完成（2026-12-01）**：release 签名包 + R8 混淆。密钥（PKCS12，10000 天）与口令只存在 `local.properties` / `keystore/`（均不入库），`apksigner` 验到 v2+v3 双方案，APK 34.0MB → 22.1MB。混淆规则里 5 条 keep 全部对应「非法引用」，其中 `core.dynamic.**` 那条是真机抓出来的 bug（`NoClassDefFoundError: SpiderNetBridge`）。细节见 `android-verify/verification_checklist.md` 第 18 节。
 
@@ -209,5 +209,5 @@ python tools/pack_migration.py [可选输出路径]
 - **时移（直播中往回拖）**：2026-12-02 用户决定手机端不做。时移窗口由源站提供，接入的源大多不支持；硬做 UI 只会让少数频道可用、多数点了没反应，反而不像功能像 bug。已有的节目级回看（`CatchupResolver` 拼 `playseek`，要求节目已结束）覆盖「播完再看」，不覆盖「边播边拖」。若将来找到确实带时移窗口的源，先抓到它的 URL 规则再重估，不要反过来先画 UI。
 - **TV 桌面入口**（`LEANBACK_LAUNCHER` / banner / `uses-feature touchscreen=false`）：原列在 7.2，手机端不需要。
 - **TV 遥控器三项**（方向键焦点、数字键跳台、长按快进）：真机无法注入按键，且手机端用触摸，2026-12-01 用户决定暂不做。
-- **长稳 3 小时复跑 / hprof 定性**：暂缓。
+- ~~**长稳 3 小时复跑 / hprof 定性**~~ → 复跑 2026-12-02 完成（平台期，见 7.2 第 6 条）；曲线已定性，hprof 不再需要。
 

@@ -31,9 +31,10 @@
             android:name=".ConfigActivity"
             android:exported="false" />
 
+        <!-- 仅用于自动化长跑验证：允许 adb 通过 intent extra autoStart 直接拉起并开跑。 -->
         <activity
             android:name=".SoakActivity"
-            android:exported="false" />
+            android:exported="true" />
 
         <activity
             android:name=".MainActivity"

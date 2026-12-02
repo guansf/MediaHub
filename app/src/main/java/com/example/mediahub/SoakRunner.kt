@@ -154,7 +154,7 @@ object SoakRunner {
     private fun finish(aborted: Boolean, note: String = "") {
         running = false
         val elapsed = (SystemClock.elapsedRealtime() - startedAt) / 1000L
-        val report = MemoryTrend.analyze(samples, config.warmupSamples)
+        val report = MemoryTrend.analyzeLongRun(samples, config.warmupSamples)
         if (report == null) {
             resultText = "无采样数据"
             phase = "已中止"
@@ -162,21 +162,47 @@ object SoakRunner {
             return
         }
         val verdict = if (aborted) "ABORTED/${report.verdict}" else report.verdict.name
+        val trendNote = if (report.hours > 0.0) {
+            "每小时 ${report.growthMbPerHour.toInt()}MB · 尾部斜率 ${report.tailSlopeMbPerHour.toInt()}MB/h" +
+                "（收敛=${report.tailConverged}）"
+        } else {
+            ""
+        }
         resultText = buildString {
             if (note.isNotEmpty()) append("$note\n")
             append("耗时 ${elapsed / 60} 分 ${elapsed % 60} 秒\n")
             append("PSS：起始 ${report.baselineMb}MB / 峰值 ${report.peakMb}MB / 结束 ${report.lastPssKb / 1024}MB\n")
             append("增长 ${if (report.growthKb >= 0) "+" else ""}${report.growthMb}MB（${report.sampleCount} 次采样）\n")
+            if (trendNote.isNotEmpty()) append("$trendNote\n")
             append(SwitchStats.summary() + "\n")
             append("判定：$verdict")
         }
         phase = if (aborted) "已中止" else "已完成"
         progress = ""
         Log.i(TAG, "[SOAK] done elapsed=${elapsed}s ${report.summary()} aborted=$aborted")
-        if (report.verdict == SoakVerdict.PASS) {
+        logCurve()
+        if (report.hours > 0.0) {
+            val line = "[SOAK] verdict=${report.verdict} growth/h=${report.growthMbPerHour.toInt()}MB " +
+                "tailSlope=${report.tailSlopeMbPerHour.toInt()}MB/h converged=${report.tailConverged}"
+            if (report.verdict == SoakVerdict.PASS) Log.i(TAG, line) else Log.w(TAG, line)
+        } else if (report.verdict == SoakVerdict.PASS) {
             Log.i(TAG, "[SOAK] verdict=PASS 一小时增长低于 40MB，未发现泄漏迹象")
         } else {
             Log.w(TAG, "[SOAK] verdict=${report.verdict} 增长超过阈值，需查解码器/播放器释放路径")
+        }
+    }
+
+    /** 每 15/30 分钟打一个曲线锚点，长跑结束时能直接看出收敛还是继续线性。 */
+    private fun logCurve() {
+        for (minute in intArrayOf(15, 30, 60, 90, 120, 150, 180)) {
+            val target = minute * 60L
+            val sample = samples.minByOrNull { kotlin.math.abs(it.elapsedSeconds - target) } ?: continue
+            if (kotlin.math.abs(sample.elapsedSeconds - target) > 90L) continue
+            Log.i(
+                TAG,
+                "[SOAK] curve ${minute}min t=${sample.elapsedSeconds}s " +
+                    "pss=${sample.pssKb / 1024}MB java=${sample.javaHeapKb / 1024}MB",
+            )
         }
     }
 
