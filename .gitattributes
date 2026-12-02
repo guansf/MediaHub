@@ -1,0 +1,14 @@
+# 统一文本文件换行符为 LF，避免 Windows 下每次 git 操作都提示
+# "LF will be replaced by CRLF"，也避免跨平台 diff 出现整文件改动。
+* text=auto eol=lf
+
+# 二进制文件按字节处理，绝不做换行符转换（jar/zip/apk/png/so 等）
+*.jar binary
+*.zip binary
+*.apk binary
+*.png binary
+*.jpg binary
+*.so binary
+*.p12 binary
+*.jks binary
+*.keystore binary
