@@ -196,7 +196,7 @@ python tools/pack_migration.py [可选输出路径]
 **验证覆盖**
 
 3. **设备矩阵单一**：全部真机证据来自 Xiaomi MI 6 / Android 9 / arm64-v8a。手机端用户系统普遍更新，**Android 10~14 一台都没跑过**。2026-12-02 补齐了静态侧：`android-verify/static_compat_check.py` 15 项全 PASS（分区存储路径、PendingIntent mutability、`exported`、通知权限声明与 SDK 分支、前台服务类型、合并后 Manifest、ABI、lint `NewApi`），并反编译确认 Media3 1.5.1 在 API 29+ 带 `type=mediaPlayback` 调 `startForeground`。**仍需 13/14 真机**：通知权限首次弹窗的允许/拒绝路径、Android 14 后台前台服务豁免、授权后通知条是否出现；`abiFilters` 只保留 `arm64-v8a`（Chaquopy 17 起无 32 位运行时），armeabi-v7a 老机器装不上，无解。见清单第 19 节。
-4. **真实站播放置信度**：公网采集站只验到片单 / 搜索 / 详情线路拆分。真实片源版权状况不明，播放环节沿用 Apple 官方 HLS 测试流，没有点播真实站片源。
+4. ~~真实站播放置信度~~ → **已完成（2026-12-02）**：手机侧直连真实站，从分享页 `/share/<hash>` 的 HTML 里提取到真实 m3u8，用 `am start-foreground-service` 投喂 release 包的 `PlaybackService`（本来就是 `exported=true`，无需改 Manifest / 出 debug 包）。三次复现 `BUFFERING → READY → PLAYING`，media_session 位置 7536 → 10327 → 14454ms、时长 47:20，`progress saved` + `history recorded` 落盘正常。结论：播放器吃真实站 HLS 没问题，真正的缺口是「分享页 → m3u8」解析（当前 `ParseDispatcher` 只注册 `MockParseResolver`，VIP 线路永远返回本地测试视频）。见清单第 20 节 / 报告第三十一轮。
 5. **公网站分类分页缺一次完整设备侧链路**：本地 mock 站的分页已跑通（`page=1/2/3`、`pagecount`、`t=<type_id>&pg=<n>`）。2026-12-01 手机已恢复网络，JS / JAR 动态源能直连公网拿到 20 条片单与 9 个分类，但这些站给出的分类 id 就是中文名（`id=电影`），点分类返回 0 条——语义差异，不是分页逻辑问题；真实数字 `type_id` 的公网站在设备侧还没串起一条完整链路。
 6. **长稳曲线**：只跑过 1 小时（growth +33MB 判 PASS，但后 39 分钟约 31MB/h 线性上涨，非平台期）。
 
