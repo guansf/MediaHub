@@ -21,6 +21,7 @@ import com.example.mediahub.core.dynamic.ScriptIntegrity
 import com.example.mediahub.core.dynamic.ScriptKind
 import com.example.mediahub.core.dynamic.SigningKeySet
 import com.example.mediahub.core.dynamic.SpiderNetBridge
+import com.example.mediahub.core.live.TvBoxConfig
 import com.example.mediahub.core.model.Vod
 import com.example.mediahub.core.net.NetworkException
 import com.example.mediahub.core.net.NetworkPolicy
@@ -145,15 +146,39 @@ object AppState {
         closeDynamic()
         SpiderNetBridge.installAll(AndroidHttp)
         val log: (String) -> Unit = { msg -> android.util.Log.i("MediaHub", "[CHECK] $msg") }
-
         val key = CspResolver.keyOf(api)
             ?: throw fallbackToDemo("不是 csp_ 入口：$api", IllegalStateException("not csp api"))
+        val loaded = try {
+            openCspHost(context, api, spiderField, ttlMs, log)
+        } catch (e: Exception) {
+            throw fallbackToDemo(e.message ?: "csp_$key 装配失败", e)
+        }
+        log("csp host ready: ${loaded.className} catVod=${loaded.catVod} candidateIndex=${loaded.candidateIndex}")
+        // 源名要能读出「哪条链路 + 哪个站点名」：出问题时先看标题就知道走的是远程 csp 还是本地 jar
+        return finishDynamic(loaded, "CSP(catvod) · $key", ext)
+    }
+
+    /**
+     * 下载 + 试类，只负责拿到一个能用的 jar 爬虫，不改任何全局状态。
+     *
+     * 两个调用方善后策略不同：验证入口（[loadCspSource]）失败要回退演示源，
+     * 真实配置自动装配（[loadRealSource]）失败只需保留 JSON API 兜底，
+     * 所以这一环只抛普通异常，由调用方决定怎么收场。
+     */
+    private fun openCspHost(
+        context: android.content.Context,
+        api: String,
+        spiderField: String,
+        ttlMs: Long,
+        log: (String) -> Unit,
+    ): JarSpiderHost {
+        val key = CspResolver.keyOf(api)
+            ?: throw IllegalStateException("不是 csp_ 入口：$api")
         val deliveries = JarDeliveryParser.parse(spiderField)
         if (deliveries.isEmpty()) {
-            throw fallbackToDemo(
+            throw IllegalStateException(
                 "csp_$key 缺少可用的 jar：配置里的 spider 字段为『${spiderField.take(60)}』，" +
                     "解析不出任何下发地址",
-                IllegalStateException("no jar delivery"),
             )
         }
         log("csp start: api=$api key=$key deliveries=${deliveries.size} -> ${deliveries.joinToString { it.fileName }}")
@@ -177,11 +202,14 @@ object AppState {
                 log("csp fetch failed: ${delivery.fileName} ${e.message}")
                 continue
             }
-            val bytes = fetched.bytes
+            val raw = fetched.bytes
+            // 配置里的 spider 常伪装成 .jpg（饭太硬就是）：md5 校验整包，加载前剥到真实容器起点，
+            // 否则 ZipInputStream / DexClassLoader 都不认这个「图片」。
+            val bytes = JarClassIndex.unwrap(raw)
             val md5 = fetched.md5
             lastCspFetch = fetched
             log(
-                "csp jar ready: ${delivery.fileName} ${bytes.size}B md5=$md5 " +
+                "csp jar ready: ${delivery.fileName} ${raw.size}B->${bytes.size}B md5=$md5 " +
                     "declared=${delivery.md5.ifBlank { "（无）" }} | ${fetched.describe()}",
             )
 
@@ -276,13 +304,9 @@ object AppState {
             if (host != null) break
         }
 
-        val loaded = host ?: throw fallbackToDemo(
+        return host ?: throw IllegalStateException(
             "csp_$key 装配失败，已试 ${deliveries.size} 个下发地址：\n" + errors.joinToString("\n"),
-            IllegalStateException("no usable csp class"),
         )
-        log("csp host ready: ${loaded.className} catVod=${loaded.catVod} candidateIndex=${loaded.candidateIndex}")
-        // 源名要能读出「哪条链路 + 哪个站点名」：出问题时先看标题就知道走的是远程 csp 还是本地 jar
-        return finishDynamic(loaded, "CSP(catvod) · $key", ext)
     }
 
     /** 动态源装配的公共尾段：init → 建 spider → 挂到 source。 */
@@ -401,7 +425,7 @@ object AppState {
      */
     fun loadRealSource(url: String, context: android.content.Context? = null): AssembledSource {
         closeDynamic()
-        val repo = ConfigRepository({ u -> AndroidHttp.get(u, emptyMap()) }, context?.let { AppConfigCache(it) })
+        val repo = ConfigRepository({ u -> fetchVodConfigText(u) }, context?.let { AppConfigCache(it) })
         val state = try {
             repo.load(url)
         } catch (e: Exception) {
@@ -409,9 +433,22 @@ object AppState {
         }
         lastConfigFromCache = state.fromCache
         val assembled = SourceFactory.assemble(state.config, http = AndroidHttp)
+        // 配置里没有 type=1 的 JSON API 站点时，SourceFactory 会退到「任意带 api 的站点」；
+        // 若那正好是 csp_ 站点，说明点播能力全在远端 spider jar 里（影视仓就是这套）。
+        // 这里自动装配第一个 csp 站点；失败只记日志、保留原 assembled，绝不把真实源打回演示源。
+        val cspSite = state.config.sites.firstOrNull {
+            it.api.startsWith(CspResolver.PREFIX, ignoreCase = true)
+        }
+        val autoSpider = if (
+            context != null && cspSite != null && state.config.spider.isNotBlank() &&
+            assembled.site?.api?.startsWith(CspResolver.PREFIX, ignoreCase = true) == true
+        ) {
+            autoLoadCsp(context, cspSite, state.config.spider)
+        } else null
+        val effective = if (autoSpider != null) assembled.copy(spider = autoSpider, site = cspSite) else assembled
         realRepo = repo
-        source = assembled
-        searchService = SearchService(assembled.spider)
+        source = effective
+        searchService = SearchService(effective.spider)
         mode = SourceMode.REAL
         realConfigUrl = url
         applyKeySet(state.config.keySet)
@@ -423,11 +460,79 @@ object AppState {
         }
         val msg = "real source loaded url=$url sites=${state.config.sites.size} " +
             "parses=${state.config.parses.size} flags=${state.config.flags} " +
-            "spider=${assembled.spider.name} resolvers=${assembled.dispatcher.resolverNames} " +
-            "fromCache=${state.fromCache}"
+            "spider=${effective.spider.name} cspAuto=${autoSpider != null} " +
+            "resolvers=${effective.dispatcher.resolverNames} fromCache=${state.fromCache}"
         lastSwitchLog = msg
         android.util.Log.i("MediaHub", "[CHECK] $msg")
-        return assembled
+        return effective
+    }
+
+    /**
+     * 拉点播配置原文。
+     *
+     * 和直播源一样，TVBox 订阅常玩两套把戏：只认 `okhttp` 系列 UA，以及把 JSON
+     * 伪装成图片下发。所以这里先取字节、再走 [TvBoxConfig.extractJson] 剥图解 base64；
+     * 解不出就当普通文本交给下游（纯 JSON 配置也能正常走）。
+     *
+     * 不能用 [AndroidHttp.get]：它按 charset 把响应读成字符串，图片配置读出来是乱码，
+     * JSON 解析必然失败——真机表现就是「配置加载成功但 sites=0」。
+     */
+    private fun fetchVodConfigText(url: String): String {
+        var lastError: Exception? = null
+        for (headers in VOD_CONFIG_UA_ATTEMPTS) {
+            val ua = headers["User-Agent"] ?: "default"
+            try {
+                val bytes = AndroidHttp.download(url, headers = headers, timeoutMs = 20_000)
+                val text = TvBoxConfig.extractJson(bytes) ?: String(bytes, Charsets.UTF_8)
+                // 只有拿到带站点/线路/直播关键字的正文才算成功：
+                // UA 不对时服务器可能回 200 + 导航页，那种内容解析下去必然是空配置。
+                if (text.contains("\"sites\"") || text.contains("\"urls\"") || text.contains("\"lives\"")) {
+                    android.util.Log.i("MediaHub", "[CHECK] config payload ok ua=$ua bytes=${bytes.size} text=${text.length}")
+                    return text
+                }
+                android.util.Log.i("MediaHub", "[CHECK] config payload not recognized ua=$ua bytes=${bytes.size} text=${text.length}")
+            } catch (e: Exception) {
+                lastError = e
+                android.util.Log.i("MediaHub", "[CHECK] config fetch failed ua=$ua err=${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        throw lastError ?: IllegalStateException("配置内容里没有 sites/urls/lives：$url")
+    }
+
+    /** TVBox 订阅的 UA 尝试链：客户端 UA 优先，浏览器 UA 兜底。 */
+    private val VOD_CONFIG_UA_ATTEMPTS: List<Map<String, String>> = listOf(
+        mapOf("User-Agent" to "okhttp/3.15.0"),
+        emptyMap(),
+    )
+
+    /**
+     * 真实配置自动装配 csp 爬虫。
+     *
+     * 只装第一个 csp 站点：jar 兼容性因站点而异，一次全装会把首屏拖到几十秒，
+     * 失败站点还会刷满日志。先拿一个站跑通，再扩到「站点可切换」。
+     */
+    private fun autoLoadCsp(
+        context: android.content.Context,
+        site: com.example.mediahub.core.config.Site,
+        spiderField: String,
+    ): DynamicSpider? {
+        val log: (String) -> Unit = { msg -> android.util.Log.i("MediaHub", "[CHECK] $msg") }
+        return try {
+            SpiderNetBridge.installAll(AndroidHttp)
+            val host = openCspHost(context, site.api, spiderField, JarCachePolicy.DEFAULT_TTL_MS, log)
+            host.init(site.ext)
+            log(
+                "csp auto ready: site=${site.name} api=${site.api} " +
+                    "class=${host.className} catVod=${host.catVod} candidateIndex=${host.candidateIndex}",
+            )
+            DynamicSpider(host, "CSP · ${site.name}", log).also { dynamicSpider = it }
+        } catch (e: Exception) {
+            // 装配失败不改变当前源：JsonApiSpider 用 csp_ 名字虽然拉不到片单，
+            // 但至少 UI 不崩、日志里有完整原因，用户可以换个配置再试。
+            log("csp auto failed: site=${site.name} api=${site.api} err=${e.javaClass.simpleName}: ${e.message}")
+            SpiderNetBridge.installAll(null)
+            null
+        }
     }
 
     /** 最近一次真实源加载是否靠落盘缓存兜底（界面据此提示「离线」）。 */

@@ -20,6 +20,38 @@ class JarBlob(val name: String, val bytes: ByteArray)
  */
 object JarClassIndex {
 
+    private val ZIP_MAGIC = byteArrayOf(0x50.toByte(), 0x4B.toByte(), 0x03.toByte(), 0x04.toByte())
+    private val DEX_MAGIC = "dex\n".toByteArray(Charsets.US_ASCII)
+
+    /**
+     * 剥掉伪装头，返回从真实容器起点开始的字节。
+     *
+     * TVBox 生态里 jar 常用 `.jpg` / `.png` 后缀下发（躲 CDN 与审核），内容是
+     * 「图片头 + zip/dex 数据」。md5 校验的是**伪装后的整包**，所以调用顺序必须是
+     * 「先按原始字节校验，再剥壳加载」——反过来会得到 md5 不匹配。
+     *
+     * 容器本来就在开头（正常 jar）、或一个魔数都找不到时原样返回，让后面的
+     * ZipInputStream / DexClassLoader 自己报错，不在这里把问题吞掉。
+     */
+    fun unwrap(bytes: ByteArray): ByteArray {
+        val at = listOfNotNull(
+            indexOf(bytes, ZIP_MAGIC).takeIf { it > 0 },
+            indexOf(bytes, DEX_MAGIC).takeIf { it > 0 },
+        ).minOrNull() ?: return bytes
+        return bytes.copyOfRange(at, bytes.size)
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+        if (needle.isEmpty() || haystack.size < needle.size) return -1
+        outer@ for (i in 0..haystack.size - needle.size) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
     /**
      * jar 里可作为入口的类（点分全限定名）。
      * 跳过：目录项、内部类（`$`）、`META-INF`、`module-info`。

@@ -199,7 +199,13 @@ class JarSpiderHost private constructor(
                 paths += jarFile.absolutePath
                 log("bundle jar extracted: ${jarFile.name} ${bytes.size}B")
             }
-            val loader = DexClassLoader(paths.joinToString(java.io.File.pathSeparator), dexDir.absolutePath, null, context.classLoader)
+            for ((_, jarBytes) in jars) extractNativeLibs(jarBytes, dexDir, log)
+            val loader = DexClassLoader(
+                paths.joinToString(java.io.File.pathSeparator),
+                dexDir.absolutePath,
+                dexDir.absolutePath,
+                context.classLoader,
+            )
             log("bundle shared loader: ${paths.size} jar(s), candidates=${candidates.size}")
 
             val failures = ArrayList<String>()
@@ -257,8 +263,44 @@ class JarSpiderHost private constructor(
             }
             val dexDir = File(context.codeCacheDir, "spider-dex/$baseName-$hash").apply { mkdirs() }
             log("jar extracted: ${jarFile.name} ${jarFile.length()}B md5=${hash}…")
-            val loader = DexClassLoader(jarFile.absolutePath, dexDir.absolutePath, null, context.classLoader)
+            // 加固 jar（如饭太硬那类）把 native 壳放在 assets/*.so 里，类的 <clinit> 会
+            // System.loadLibrary 找它。不把 so 解出来并放进 librarySearchPath，壳加载失败，
+            // 表现就是「dex 里明明有这个类，DexClassLoader 却说找不到」。
+            extractNativeLibs(bytes, dexDir, log)
+            val loader = DexClassLoader(
+                jarFile.absolutePath,
+                dexDir.absolutePath,
+                dexDir.absolutePath,
+                context.classLoader,
+            )
             return jarFile to loader
+        }
+
+        /**
+         * 把 jar 内的 `.so` 解到 [outDir]。
+         *
+         * 同时写原名与 `lib` 前缀两份：`System.loadLibrary("ftyguard_v8")` 找的是
+         * `libftyguard_v8.so`，而 `System.load(path)` 用的是 jar 里的原名，
+         * 两种写法在不同壳里都见过，多写一份的成本远低于猜错后重新打包。
+         */
+        private fun extractNativeLibs(jarBytes: ByteArray, outDir: File, log: (String) -> Unit) {
+            runCatching {
+                java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(jarBytes)).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        if (entry.isDirectory || !entry.name.endsWith(".so", ignoreCase = true)) continue
+                        val bytes = zip.readBytes()
+                        val raw = entry.name.substringAfterLast('/')
+                        val targets = if (raw.startsWith("lib")) listOf(raw) else listOf(raw, "lib$raw")
+                        for (name in targets) {
+                            val f = File(outDir, name)
+                            if (f.exists() && f.length() > 0L) continue
+                            f.writeBytes(bytes)
+                            log("native extracted: ${f.name} ${bytes.size}B")
+                        }
+                    }
+                }
+            }.onFailure { log("native extract failed: ${it.message}") }
         }
 
         private fun instantiate(
