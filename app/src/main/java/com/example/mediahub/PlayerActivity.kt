@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -248,34 +250,10 @@ fun PlayScreen(
         }
     }
 
-    // 横屏下每一行都在挤占画面高度，所以标题/状态合并成一行，进度与时间同一行，
-    // 倍速、线路、重试收进一条横向滚动条，画面稳定占据剩余空间。
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "${state.lineLabel} · ${state.quality} · ${state.qualityFilter} · ${state.decodeMode} · ${state.sourceType} · ${state.status} · ${state.speed}x",
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-            )
-        }
-        if (state.notice.isNotEmpty()) {
-            Text(
-                state.notice,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 2,
-            )
-        }
-
+    // 画面铺满整屏：原先标题、进度条、控制条都在 Column 里占高度，横屏下把 16:9 画面
+    // 挤成一小条，两侧留大片白边。现在画面全屏，控制条改为半透明浮层，点画面可收起。
+    var controlsVisible by remember { mutableStateOf(true) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -284,106 +262,183 @@ fun PlayScreen(
                 }
             },
             update = { view -> view.player = playerProvider() },
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxSize().clickable { controlsVisible = !controlsVisible },
         )
 
-        // 自建进度条：可拖动定位；直播场景 duration 为 0 时禁用
-        val seekable = duration > 0
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(formatTime(if (dragging) dragValue.toLong() else position), style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = if (dragging) {
-                    dragValue
-                } else {
-                    position.toFloat().coerceIn(0f, duration.coerceAtLeast(1L).toFloat())
-                },
-                onValueChange = { v ->
-                    dragging = true
-                    dragValue = v
-                },
-                onValueChangeFinished = {
-                    val target = dragValue.toLong()
-                    Log.i(PlayerActivity.TAG, "[CHECK] user seek to ${target}ms of ${duration}ms")
-                    onSeek(target)
-                    position = target
-                    dragging = false
-                },
-                enabled = seekable,
-                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-                modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-            )
-            Text(formatTime(duration), style = MaterialTheme.typography.bodySmall)
-        }
+        if (controlsVisible) {
+            // 顶部：频道名 + 关键状态；调试用的线路/清晰度等收进第二行小字
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "${state.status} · ${state.speed}x",
+                        color = Color.White.copy(alpha = 0.9f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    "${state.lineLabel} · ${state.quality} · ${state.qualityFilter} · ${state.decodeMode} · ${state.sourceType}",
+                    color = Color.White.copy(alpha = 0.62f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+                if (state.notice.isNotEmpty()) {
+                    Text(
+                        state.notice,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                    )
+                }
+            }
 
-        // 倍速 + 线路 + 重试 收进一条横向滚动条
-        LazyRow(
-            Modifier.fillMaxWidth().padding(bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(speeds) { speed ->
-                val active = speed == state.speed
-                TextButton(onClick = { onSpeed(speed) }) {
-                    Text(if (active) "●${speed}x" else "${speed}x", style = MaterialTheme.typography.bodySmall)
+            // 底部：进度条 + 控制按钮，半透明浮层，不再挤占画面高度
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                // 自建进度条：可拖动定位；直播场景 duration 为 0 时禁用
+                val seekable = duration > 0
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        formatTime(if (dragging) dragValue.toLong() else position),
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Slider(
+                        value = if (dragging) {
+                            dragValue
+                        } else {
+                            position.toFloat().coerceIn(0f, duration.coerceAtLeast(1L).toFloat())
+                        },
+                        onValueChange = { v ->
+                            dragging = true
+                            dragValue = v
+                        },
+                        onValueChangeFinished = {
+                            val target = dragValue.toLong()
+                            Log.i(PlayerActivity.TAG, "[CHECK] user seek to ${target}ms of ${duration}ms")
+                            onSeek(target)
+                            position = target
+                            dragging = false
+                        },
+                        enabled = seekable,
+                        valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    )
+                    Text(
+                        formatTime(duration),
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
-            }
-            // 解码模式：切换会重建播放器（解码器在 ExoPlayer 构建时注入），进度会保留。
-            item {
-                Text(" 解码 ", style = MaterialTheme.typography.bodySmall)
-            }
-            items(DecodeMode.entries.toList()) { mode ->
-                val active = mode == decodeMode
-                TextButton(onClick = { onSelectDecodeMode(mode) }) {
-                    Text(if (active) "●${mode.label}" else mode.label, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            // 清晰度筛选：只在候选中实际出现过的档位里生成按钮，避免点了没线路。
-            if (state.qualities.size > 1) {
-                item {
-                    Text(" 清晰度 ", style = MaterialTheme.typography.bodySmall)
-                }
-                item {
-                    val active = state.activeQuality == null
-                    TextButton(onClick = { onSelectQuality(null) }) {
-                        Text(if (active) "●全部" else "全部", style = MaterialTheme.typography.bodySmall)
+
+                // 倍速 / 解码 / 清晰度 / 线路 / 重试：横向滚动，白字保证浮层上可读
+                LazyRow(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(speeds) { speed ->
+                        val active = speed == state.speed
+                        TextButton(
+                            onClick = { onSpeed(speed) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                        ) {
+                            Text(if (active) "●${speed}x" else "${speed}x", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                }
-                items(state.qualities) { q ->
-                    val active = state.activeQuality == q
-                    TextButton(onClick = { onSelectQuality(q) }) {
-                        Text(if (active) "●${q.label}" else q.label, style = MaterialTheme.typography.bodySmall)
+                    // 解码模式：切换会重建播放器（解码器在 ExoPlayer 构建时注入），进度会保留。
+                    item {
+                        Text(" 解码 ", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
                     }
-                }
-            }
-            item {
-                Text(
-                    " 线路 ${state.candidates.size} 条 / 失败 ${state.failedFlags.size} ",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            items(state.candidates) { candidate ->
-                val failed = candidate.lineFlag in state.failedFlags
-                val active = candidate.lineFlag == state.lineLabel
-                Text(
-                    text = "${candidate.lineFlag.ifEmpty { "默认" }}${if (candidate.quality != Quality.UNKNOWN) " · ${candidate.quality.label}" else ""}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = when {
-                        active -> MaterialTheme.colorScheme.onPrimary
-                        failed -> Color.Gray
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier
-                        .padding(end = 8.dp)
-                        .background(
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(12.dp),
+                    items(DecodeMode.entries.toList()) { mode ->
+                        val active = mode == decodeMode
+                        TextButton(
+                            onClick = { onSelectDecodeMode(mode) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                        ) {
+                            Text(if (active) "●${mode.label}" else mode.label, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    // 清晰度筛选：只在候选中实际出现过的档位里生成按钮，避免点了没线路。
+                    if (state.qualities.size > 1) {
+                        item {
+                            Text(" 清晰度 ", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+                        }
+                        item {
+                            val active = state.activeQuality == null
+                            TextButton(
+                                onClick = { onSelectQuality(null) },
+                                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            ) {
+                                Text(if (active) "●全部" else "全部", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        items(state.qualities) { q ->
+                            val active = state.activeQuality == q
+                            TextButton(
+                                onClick = { onSelectQuality(q) },
+                                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            ) {
+                                Text(if (active) "●${q.label}" else q.label, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    item {
+                        Text(
+                            " 线路 ${state.candidates.size} 条 / 失败 ${state.failedFlags.size} ",
+                            color = Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        .clickable { onSelectLine(candidate) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-            item {
-                TextButton(onClick = onRetry) {
-                    Text("重试", style = MaterialTheme.typography.bodySmall)
+                    }
+                    items(state.candidates) { candidate ->
+                        val failed = candidate.lineFlag in state.failedFlags
+                        val active = candidate.lineFlag == state.lineLabel
+                        Text(
+                            text = "${candidate.lineFlag.ifEmpty { "默认" }}${if (candidate.quality != Quality.UNKNOWN) " · ${candidate.quality.label}" else ""}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                active -> MaterialTheme.colorScheme.onPrimary
+                                failed -> Color.Gray
+                                else -> Color.White
+                            },
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .background(
+                                    color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .clickable { onSelectLine(candidate) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                    item {
+                        TextButton(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                        ) {
+                            Text("重试", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             }
         }
