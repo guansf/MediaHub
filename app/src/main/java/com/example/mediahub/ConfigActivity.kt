@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,15 @@ class ConfigActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // 杀进程重进后启动恢复可能还在联网：等它落地再 bump 一次，
+        // 线路页才不会先显示演示源三条、随后偷偷变成真实线路。
+        lifecycleScope.launch {
+            if (AppState.awaitRestore()) {
+                Log.i(TAG, "[CHECK] config page awaited vod source restore, mode=${AppState.mode}")
+                resumeVersion.value += 1
+            }
+        }
 
         setContent {
             MaterialTheme {

@@ -79,6 +79,10 @@ class MainActivity : ComponentActivity() {
 
         AppState.init()
 
+        // 点播真实源自动恢复：只存了地址，原文由 AppConfigCache 兜底。
+        // 异步发起、不阻塞首页；点播页进第一屏片单前会 awaitRestore 等它。
+        AppState.startRestore(this)
+
         // 自定义订阅源优先：填过地址就用上次成功拉取的原文还原频道（离线也能起），
         // 否则退回内置演示源。原文为空（首次设置还没拉成功）也退回演示源。
         val liveStore = LiveSourceStore.get(this)

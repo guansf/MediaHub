@@ -1,5 +1,6 @@
 package com.example.mediahub
 
+import android.content.Context
 import com.example.mediahub.core.config.ConfigRepository
 import com.example.mediahub.core.config.Json
 import com.example.mediahub.core.config.MockConfigSource
@@ -27,6 +28,12 @@ import com.example.mediahub.core.vod.AssembledSource
 import com.example.mediahub.core.vod.SearchService
 import com.example.mediahub.core.vod.SourceFactory
 import com.example.mediahub.shim.ShimHttpBridge
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 应用级共享状态：配置仓库 + 源装配（爬虫 + 解析调度）。
@@ -427,6 +434,54 @@ object AppState {
     @Volatile
     var lastConfigFromCache: Boolean = false
         private set
+
+    // ── 启动自动恢复 ──
+    // 直播源在 MainActivity 同步解析 raw 还原；点播源的原文缓存在 AppConfigCache，
+    // loadRealSource 本身就会"网络优先、失败读缓存"，所以只要启动时调一次即可。
+    // 用 CompletableDeferred 去重：MainActivity 发起，点播页/线路页等待，避免重复联网。
+    private val restoreLock = Any()
+    private var restoreDeferred: CompletableDeferred<Unit>? = null
+
+    /**
+     * 进程启动后触发一次点播真实源恢复。地址来自 [VodSourceStore]，未配置则什么都不做。
+     * 幂等：多次调用只有第一次真正发起；失败也在 finally 里 complete，不让等待方卡死。
+     */
+    fun startRestore(context: Context) {
+        val url = VodSourceStore.get(context).url()
+        if (url.isBlank()) return
+        synchronized(restoreLock) {
+            if (restoreDeferred != null) return
+            val signal = CompletableDeferred<Unit>()
+            restoreDeferred = signal
+            CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                try {
+                    loadRealSource(url, context.applicationContext)
+                    android.util.Log.i(
+                        "MediaHub",
+                        "[CHECK] vod source auto restored url=$url mode=$mode",
+                    )
+                } catch (e: Exception) {
+                    // 失败保持演示源，绝不因为一次坏恢复把首页/点播页搞崩
+                    android.util.Log.e(
+                        "MediaHub",
+                        "[CHECK] vod source auto restore failed url=$url err=${e.message}",
+                    )
+                } finally {
+                    signal.complete(Unit)
+                }
+            }
+        }
+    }
+
+    /**
+     * 等待启动恢复完成，超时返回 false。点播页进第一屏片单前调用，
+     * 避免"恢复还没好就按演示源拉了一遍片单"。
+     */
+    suspend fun awaitRestore(timeoutMs: Long = 8000): Boolean {
+        val signal = synchronized(restoreLock) { restoreDeferred } ?: return false
+        if (!signal.isCompleted && withTimeoutOrNull(timeoutMs) { signal.await() } == null) return false
+        return isReal
+    }
 
     /** 切回演示源。 */
     fun switchToDemo() {

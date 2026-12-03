@@ -63,9 +63,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 「加载真实源」地址的持久化键：记住上次用的地址，换机器不用重新敲。 */
-private const val KEY_REAL_URL = "real_url"
-
 class VodActivity : ComponentActivity() {
 
     private val spider get() = AppState.source.spider
@@ -671,6 +668,12 @@ class VodActivity : ComponentActivity() {
      * 用户分不清该点刷新还是该换源。
      */
     private suspend fun loadCatalog(): CatalogLoad {
+        // 杀进程重进时，启动恢复可能还在联网拉配置。先等它落地，
+        // 否则首屏会用演示源拉一遍片单，用户以为"自动恢复没生效"。
+        // 幂等：已恢复完或没配地址时立即返回。
+        if (AppState.awaitRestore()) {
+            labelState = sourceLabel()
+        }
         val siteId = catalogSiteId()
         val load = withContext(Dispatchers.IO) {
             try {
@@ -978,14 +981,9 @@ fun VodScreen(
     // 默认值来自 local.properties（BuildConfig.MOCK_SITE_URL），代码里不再写死任何 IP。
     // 上次成功加载过的地址优先：换过地址又重启 App 时，不用重新敲一遍。
     val context = androidx.compose.ui.platform.LocalContext.current
-    val vodPrefs = remember {
-        context.getSharedPreferences("mediahub_vod", android.content.Context.MODE_PRIVATE)
-    }
+    val vodStore = remember { VodSourceStore.get(context) }
     var realUrl by remember {
-        mutableStateOf(
-            vodPrefs.getString(KEY_REAL_URL, null)?.takeIf { it.isNotBlank() }
-                ?: BuildConfig.MOCK_SITE_URL,
-        )
+        mutableStateOf(vodStore.url().ifBlank { BuildConfig.MOCK_SITE_URL })
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
@@ -1181,8 +1179,8 @@ fun VodScreen(
             Row {
                 Button(onClick = {
                     status = "加载中..."
-                    // 记住这次用的地址，下次进来直接是它（含输入框里改过的）
-                    vodPrefs.edit().putString(KEY_REAL_URL, realUrl).apply()
+                    // 记住这次用的地址：启动时据此自动恢复真实源（含输入框里改过的）
+                    vodStore.save(realUrl)
                     scope.launch {
                         val msg = onLoadReal(realUrl)
                         val load = catalogLoader()
