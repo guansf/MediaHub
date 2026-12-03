@@ -4,9 +4,9 @@
 # 例（Mac/Linux）：sdk.dir=/Users/you/Library/Android/sdk
 sdk.dir=D:/AndroidDev/sdk
 
-# 本机 mock 服务地址（android-verify/mock_site_server.py）。给完整 URL，含路径。
-# 用 127.0.0.1 时需配合 adb reverse tcp:8765 tcp:8765。
-# mock.site.url=http://127.0.0.1:8765/tv-public.json
+# 说明：验证期的构建期默认点播地址（MOCK_SITE_URL / mock.site.url）已移除。
+# 点播地址现在只从 App 内「配置源」输入并保存，不再有构建期兜底，
+# 避免真机用户看到 127.0.0.1 这种本机测试地址。验证脚本仍可用 mock_site_server.py。
 
 # ===== release 签名 =====
 # 生成密钥（PKCS12，有效期 10000 天）：

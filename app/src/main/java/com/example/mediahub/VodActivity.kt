@@ -147,6 +147,7 @@ class VodActivity : ComponentActivity() {
                     onResumeFavorite = { favorite -> resumeFavorite(favorite) },
                     onRemoveFavorite = { favorite -> removeFavorite(favorite) },
                     onLoadReal = { url -> loadReal(url) },
+                    onClearReal = { clearReal() },
                     onLoadDynamic = { kind -> loadDynamic(kind) },
                 )
             }
@@ -784,6 +785,15 @@ class VodActivity : ComponentActivity() {
         }
     }
 
+    /** 清除点播真实源，回到内置演示片单。下次启动也不会再自动恢复。 */
+    private fun clearReal(): String {
+        VodSourceStore.get(this).clear()
+        AppState.switchToDemo()
+        labelState = sourceLabel()
+        Log.i(TAG, "[CHECK] vod source cleared, back to demo")
+        return "已清除点播源，回到内置演示片单"
+    }
+
     /**
      * 解析链路端到端验证（仅 adb intent 触发，不在 UI 暴露）。
      *
@@ -966,6 +976,7 @@ fun VodScreen(
     onResumeFavorite: (Favorite) -> Unit,
     onRemoveFavorite: (Favorite) -> Unit,
     onLoadReal: suspend (String) -> String,
+    onClearReal: () -> String,
     onLoadDynamic: suspend (String) -> String,
 ) {
     var keyword by remember { mutableStateOf("") }
@@ -978,13 +989,12 @@ fun VodScreen(
     // 地址默认收起成一行：这个输入框占 80dp，而它一个月也改不了几次，
     // 占的是片单列表的位置 —— 首屏该留给内容。
     var urlEditing by remember { mutableStateOf(false) }
-    // 默认值来自 local.properties（BuildConfig.MOCK_SITE_URL），代码里不再写死任何 IP。
-    // 上次成功加载过的地址优先：换过地址又重启 App 时，不用重新敲一遍。
+    // 地址只认用户存过的那一个，不再给构建期测试地址兜底：
+    // 验证期那个 127.0.0.1 是本机 mock，留在默认地址里会让真机用户以为"线路是本地的"。
+    // 没配地址就该是空的——点播页本身有内置演示片单，不靠一个死地址撑首屏。
     val context = androidx.compose.ui.platform.LocalContext.current
     val vodStore = remember { VodSourceStore.get(context) }
-    var realUrl by remember {
-        mutableStateOf(vodStore.url().ifBlank { BuildConfig.MOCK_SITE_URL })
-    }
+    var realUrl by remember { mutableStateOf(vodStore.url()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     // ── 分类浏览与分页 ──
@@ -1154,10 +1164,30 @@ fun VodScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
-                    onClick = { urlEditing = false },
-                ) { Text("收起地址", style = MaterialTheme.typography.bodySmall) }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.material3.TextButton(
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
+                        onClick = { urlEditing = false },
+                    ) { Text("收起地址", style = MaterialTheme.typography.bodySmall) }
+                    if (realUrl.isNotBlank()) {
+                        Spacer(Modifier.padding(horizontal = 8.dp))
+                        androidx.compose.material3.TextButton(
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
+                            onClick = {
+                                status = onClearReal()
+                                realUrl = ""
+                                urlEditing = false
+                                scope.launch { catalogLoad = catalogLoader() }
+                            },
+                        ) {
+                            Text(
+                                "清除地址",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
             } else {
                 Row(
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -1167,17 +1197,23 @@ fun VodScreen(
                 ) {
                     Text("配置源　", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        realUrl,
+                        realUrl.ifBlank { "未设置（当前为内置演示片单）" },
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
+                        color = if (realUrl.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.onSurface,
                     )
                     Text("改", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
             Row {
                 Button(onClick = {
+                    if (realUrl.isBlank()) {
+                        status = "请先填写配置地址（点「改」展开输入框）"
+                        return@Button
+                    }
                     status = "加载中..."
                     // 记住这次用的地址：启动时据此自动恢复真实源（含输入框里改过的）
                     vodStore.save(realUrl)

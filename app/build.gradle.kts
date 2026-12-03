@@ -18,18 +18,6 @@ val localProps: Properties = Properties().also { props ->
 }
 
 /**
- * 本机 mock 服务地址。
- *
- * 以前写死在 VodActivity 里，迁移机器（IP 段从 192.168.100.x 换到 192.168.0.x）后
- * 每次都得改代码重编。改从 local.properties 读。
- *
- * 缺省用 127.0.0.1 —— 配合 `adb reverse tcp:8765 tcp:8765`，与
- * android-verify/mock_site_server.py 的设计一致，和所在网段无关。
- * 注意要给完整 URL（含 /tv-public.json）：只给 host 会请求到根路径，表现是「超时」。
- */
-val mockSiteUrl: String = localProps.getProperty("mock.site.url", "http://127.0.0.1:8765/tv-public.json")
-
-/**
  * release 签名配置。
  *
  * 密钥与口令都只存在 local.properties（已被 .gitignore 忽略），代码与仓库里不出现。
@@ -56,8 +44,6 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1-mvp"
-
-        buildConfigField("String", "MOCK_SITE_URL", "\"$mockSiteUrl\"")
 
         ndk {
             // Chaquopy 17 起只提供 64 位 CPython 运行时，32 位 ABI 已不再支持。

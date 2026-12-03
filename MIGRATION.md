@@ -203,6 +203,7 @@ python tools/pack_migration.py [可选输出路径]
 0a. ~~**点播多仓线路切换**~~ → **已完成（2026-12-03 第 37 轮）**：`AppState.switchLine()` 原先写死 `mockRepo`，真实配置加载后 `realRepo` 里的 `urls[]` 线路列表用不上；改为按 mode 选 repo、重建 source 时 REAL 传 `AndroidHttp`、`applyKeySet`，DYNAMIC 明确报错。`ConfigActivity` 切线路移到 IO 线程（真实源线路会联网拉子配置），失败红字不改当前生效项，线路数据改为实时读 AppState（回前台 + 切换成功双触发），修掉「点播页加载真实源 back 回来列表还停在演示源」的快照问题。真机：加载 `/tv-multi.json` → 线路页显示线路甲/乙 → 点乙切到「多仓线路-乙」，`mode=REAL`。见清单 / 报告第三十七轮。
    仍未做：~~杀进程后点播真实源不自动恢复~~ → **已完成（2026-12-03 第 38 轮）**：新增 `VodSourceStore`（复用历史键 `mediahub_vod/real_url`）+ `AppState.startRestore/awaitRestore`（`CompletableDeferred` 去重），MainActivity 启动异步恢复、点播页与线路页等待恢复落地。原文不重复存（`AppConfigCache` 已落盘）。真机联网重进与断网重进（`fromCache=true`）均自动还原真实源，点播页片单如实标注「断网中，显示的是 X 分钟前保存的列表」。见报告第三十八轮。
    关于线路甲乙的 127.0.0.1：那是第 37 轮验证造的 mock 配置残留，非真实配置；饭太硬 `www.饭太硬.cc/tv` 解开是 50 站点全 type=3 `csp_*` 脚本爬虫 + 5 lives、无 `urls`/`parses`，本 App 点播只认 type=1 JSON API，故**只能直播不能点播**。真实点播需用户提供含 type=1 站点的 TVBox 配置地址。
+   2026-12-03 按用户选择已清除测试残留：删构建期 `MOCK_SITE_URL` 与地址栏兜底、点播页加「清除地址」按钮，真机不再出现 127.0.0.1；自动恢复能力保留，填真实地址即生效。见报告 38.4。
 
 1. **桌面端 Tauri + mpv 骨架**：未开工。
 
