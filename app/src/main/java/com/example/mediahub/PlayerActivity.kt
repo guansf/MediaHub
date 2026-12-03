@@ -45,6 +45,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.mediahub.core.player.DecodeMode
 import com.example.mediahub.core.player.PlayCandidate
@@ -259,6 +260,9 @@ fun PlayScreen(
                 PlayerView(ctx).apply {
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    // FIT 会按 16:9 等比缩放，内容区比 16:9 更宽时两侧留黑边。
+                    // ZOOM 放大到铺满容器（上下各裁掉一点边缘），左右零黑边。
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 }
             },
             update = { view -> view.player = playerProvider() },
