@@ -64,9 +64,6 @@ sealed interface RemoteCommand {
 
 class MainActivity : ComponentActivity() {
 
-    /** 请求头验证用的回环探针，只在点「换线演练」时启动。 */
-    private val probe by lazy { LoopbackProbeServer(this) }
-
     /** 数字键缓冲：连按「1」「0」「1」跳 101 频道。 */
     private val channelInput = RemoteChannelInput()
     /** 当前频道数，由 MainScreen 回填，用于数字键越界判断。 */
@@ -169,14 +166,6 @@ class MainActivity : ComponentActivity() {
                             })
                         }
                     },
-                    onDrill = {
-                        probe.start()
-                        Log.i(TAG, "[CHECK] open failover drill probe=${probe.guardedUrl}")
-                        startActivity(Intent(this@MainActivity, PlayerActivity::class.java).apply {
-                            putExtra("name", "换线容错演练")
-                            putExtra("candidates", MockData.mockFailoverCandidates(probe.guardedUrl))
-                        })
-                    },
                 )
             }
         }
@@ -226,11 +215,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    override fun onDestroy() {
-        probe.stop()
-        super.onDestroy()
-    }
-
     companion object {
         const val TAG = "MediaHub"
     }
@@ -252,10 +236,7 @@ fun MainScreen(
     onResumePlay: (WatchRecord) -> Unit,
     onPlay: (Channel) -> Unit,
     onCatchup: (Channel, com.example.mediahub.core.model.Program) -> Unit,
-    onDrill: () -> Unit,
 ) {
-    val formats = listOf("M3U", "TXT", "JSON", "HLS")
-    val formatIndex = remember { mutableStateOf(0) }
     val channels = remember { mutableStateOf(initialChannels) }
     val selected = remember {
         mutableStateOf(
@@ -312,67 +293,20 @@ fun MainScreen(
         }
     }
 
-    // EPG 源与日期切换：XMLTV / JSON 两种源，今天/明天/后天三个日期
-    val epgFormats = listOf("XMLTV", "JSON")
-    val epgIndex = remember { mutableStateOf(0) }
+    // EPG 日期：今天/明天/后天。epgVersion 仅作 remember 的重组 key，源固定为内置 XMLTV。
     val dayOffset = remember { mutableStateOf(0) }
     val epgVersion = remember { mutableStateOf(0) }
-
-    fun switchSource() {
-        val next = (formatIndex.value + 1) % formats.size
-        formatIndex.value = next
-        val label = formats[next]
-        val text = when (label) {
-            "M3U" -> MockData.mockPlaylist()
-            "TXT" -> MockData.mockPlaylistTxt()
-            "JSON" -> MockData.mockPlaylistJson()
-            else -> MockData.mockPlaylistHls()
-        }
-        val parsed = PlaylistParser.parse(text)
-        channels.value = parsed
-        selected.value = parsed.firstOrNull()
-        Log.i(
-            MainActivity.TAG,
-            "[CHECK] source switch: $label channels=${parsed.size} groups=${parsed.map { it.group }.distinct()}",
-        )
-    }
-
-    fun switchEpg() {
-        val next = (epgIndex.value + 1) % epgFormats.size
-        epgIndex.value = next
-        val label = epgFormats[next]
-        val text = if (label == "XMLTV") MockData.mockEpgXml() else MockData.mockEpgJson()
-        epg.load(text)
-        epgVersion.value += 1
-        Log.i(
-            MainActivity.TAG,
-            "[CHECK] epg source switch: $label xmltv/json loaded days=${epg.availableDays()} hasSchedule=${epg.hasSchedule}",
-        )
-        selected.value?.let { ch ->
-            Log.i(
-                MainActivity.TAG,
-                "[CHECK] epg programs today=${epg.programsFor(ch, 0).size} tomorrow=${epg.programsFor(ch, 1).size} day2=${epg.programsFor(ch, 2).size}",
-            )
-        }
-    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    // 竖屏 360dp 宽度下，3 个以上 action 会把标题挤成两行（曾出现「Medi / aHub」）。
-                    // 这里锁单行 + 省略号兜底，并把「线路 / 点播」下沉到底部按钮区。
                     Text(
                         text = "MediaHub · 直播",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium,
                     )
-                },
-                actions = {
-                    // 用 TextButton 而不是 Button：Material Button 的内边距更大，会挤压标题
-                    TextButton(onClick = ::switchSource) { Text("源 ${formats[formatIndex.value]}") }
-                    TextButton(onClick = ::switchEpg) { Text("EPG ${epgFormats[epgIndex.value]}") }
                 },
             )
         }
@@ -539,25 +473,14 @@ fun MainScreen(
                         }
                     }
 
-                    // 播放与演练并排，避免第二个按钮被挤出屏幕（Column 不可滚动）
-                    Row(Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { onPlay(channel) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("播放", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Spacer(Modifier.padding(horizontal = 4.dp))
-                        OutlinedButton(
-                            onClick = onDrill,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("换线演练", style = MaterialTheme.typography.bodyMedium)
-                        }
+                    Button(
+                        onClick = { onPlay(channel) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("播放", style = MaterialTheme.typography.bodyMedium)
                     }
 
-                    // 二级入口下沉：顶栏只留高频的「源 / EPG」，点播与线路放在底部，
-                    // 既保住标题单行，也让遥控器只需在一处上下移动。
+                    // 二级入口放在底部：点播 / 线路 / 直播源，遥控器一处上下移动即可。
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth()) {
                         OutlinedButton(

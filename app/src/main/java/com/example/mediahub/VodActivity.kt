@@ -15,14 +15,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -978,9 +975,6 @@ fun VodScreen(
     // 地址默认收起成一行：这个输入框占 80dp，而它一个月也改不了几次，
     // 占的是片单列表的位置 —— 首屏该留给内容。
     var urlEditing by remember { mutableStateOf(false) }
-    // 十几项演练入口（JS/JAR/PY/契约/续传/bundle/嗅探…）默认折叠。
-    // 它们原本铺满 6 行，把片单标题和列表整个顶到屏幕外，用户以为「片单是空的」。
-    var showDebug by remember { mutableStateOf(false) }
     // 默认值来自 local.properties（BuildConfig.MOCK_SITE_URL），代码里不再写死任何 IP。
     // 上次成功加载过的地址优先：换过地址又重启 App 时，不用重新敲一遍。
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -1214,178 +1208,6 @@ fun VodScreen(
                         }
                     }
                 }) { Text("刷新片单") }
-            }
-            // 验证入口默认折叠：这 6 行原本把「片单」整块顶到屏幕外，
-            // 用户看到的是空白，以为片单没加载出来。
-            androidx.compose.material3.TextButton(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
-                onClick = { showDebug = !showDebug },
-            ) {
-                Text(
-                    if (showDebug) "收起验证入口 ▴" else "验证入口（JS / JAR / PY / 契约 / 续传…）▾",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (showDebug) {
-                // 展开时限高 + 内部滚动：全展开有 6 行，任它撑高照样会把片单挤出去
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 190.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-            Row {
-                Button(onClick = {
-                    status = "加载 JS 脚本..."
-                    scope.launch { status = onLoadDynamic("JS"); catalogLoad = catalogLoader(); outcome = null }
-                }) { Text("JS 爬虫") }
-                Spacer(Modifier.padding(8.dp))
-                Button(onClick = {
-                    status = "加载 JAR dex..."
-                    scope.launch { status = onLoadDynamic("JAR"); catalogLoad = catalogLoader(); outcome = null }
-                }) { Text("JAR 爬虫") }
-                Spacer(Modifier.padding(8.dp))
-                Button(onClick = {
-                    status = "切回演示源..."
-                    AppState.switchToDemo()
-                    scope.launch { catalogLoad = catalogLoader(); outcome = null; status = "已切回演示源" }
-                }) { Text("演示源") }
-            }
-            Row {
-                // 放进这一行而不是上面那行：上面已经有三个标准按钮，再加会横向溢出；
-                // 这里用小号 TextButton，且不新增行 —— 多一行会把下方片单挤出屏幕。
-                androidx.compose.material3.TextButton(onClick = {
-                    // 首次加载要启动 CPython 解释器（解压 stdlib），比 JS/JAR 慢，先把预期说清楚
-                    status = "启动 Python 运行时（首次较慢）..."
-                    scope.launch { status = onLoadDynamic("PY"); catalogLoad = catalogLoader(); outcome = null }
-                }) { Text("PY 爬虫", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(onClick = {
-                    status = "加载 catvod 契约 jar..."
-                    // 失败会回退演示源，所以无论成败都重取片单，避免列表停留在上一个源的内容
-                    scope.launch { status = onLoadDynamic("CATVOD"); catalogLoad = catalogLoader(); outcome = null }
-                }) { Text("catvod 兼容源", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(onClick = {
-                    status = "远程下发 csp jar..."
-                    scope.launch { status = onLoadDynamic("CSP"); catalogLoad = catalogLoader(); outcome = null }
-                }) { Text("csp 远程 jar", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(onClick = {
-                    status = "检查 jar 契约..."
-                    scope.launch { status = onLoadDynamic("ALIEN"); catalogLoad = catalogLoader(); outcome = null }
-                }) { Text("契约自检", style = MaterialTheme.typography.bodySmall) }
-            }
-            // jar 下发层的四个验证入口。按钮缩小内边距并排在两行之外的单独一行，
-            // 避免把上方的输入框挤出屏幕（这个页面元素已经比较密）
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "演练断点续传..."
-                        scope.launch { status = onLoadDynamic("CSP_RESUME"); catalogLoad = catalogLoader(); outcome = null }
-                    },
-                ) { Text("续传", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "再取一次（应命中缓存）..."
-                        scope.launch { status = onLoadDynamic("CSP"); catalogLoad = catalogLoader(); outcome = null }
-                    },
-                ) { Text("缓存命中", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "强制重验..."
-                        scope.launch { status = onLoadDynamic("CSP_STALE"); catalogLoad = catalogLoader(); outcome = null }
-                    },
-                ) { Text("强制重下", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        scope.launch { status = onLoadDynamic("CACHE_CLEAR") }
-                    },
-                ) { Text("清缓存", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "停掉回环服务，只用缓存..."
-                        scope.launch { status = onLoadDynamic("CSP_OFFLINE"); catalogLoad = catalogLoader(); outcome = null }
-                    },
-                ) { Text("离线兜底", style = MaterialTheme.typography.bodySmall) }
-            }
-            // 跨进程续传分两步，必须跨一次进程重启才有意义，单独一行并写清顺序
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "准备半成品（断流一次后停住）..."
-                        scope.launch { status = onLoadDynamic("CSP_SPLIT_PREP"); catalogLoad = catalogLoader(); outcome = null }
-                    },
-                ) { Text("① 跨进程准备", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "新进程续传..."
-                        scope.launch { status = onLoadDynamic("CSP_SPLIT_RESUME"); catalogLoad = catalogLoader(); outcome = null }
-                    },
-                ) { Text("② 跨进程续传", style = MaterialTheme.typography.bodySmall) }
-                // 与跨进程两个入口同一行：演练按钮多一行，LazyColumn 就会被挤出屏幕，
-                // 用户看到的是「片单为空」，实际只是列表被顶到下面去了
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "加载 gson/jsoup/okhttp3 垫片爬虫..."
-                        scope.launch {
-                            status = onLoadDynamic("CSP_SHIM")
-                            catalogLoad = catalogLoader()
-                            outcome = null
-                        }
-                    },
-                ) { Text("第三方垫片", style = MaterialTheme.typography.bodySmall) }
-                // proxyLocal 反代演练：与上面几个入口同一行，避免再挤一行把片单顶出屏幕
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "启动本地反代演练..."
-                        scope.launch {
-                            status = onLoadDynamic("PROXY")
-                            catalogLoad = catalogLoader()
-                            outcome = null
-                        }
-                    },
-                ) { Text("本地反代", style = MaterialTheme.typography.bodySmall) }
-            }
-            // bundle 同名类冲突：一行两个按钮，验证「入口重复拒绝」与「共享 loader 成功」
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "加载入口类重复的 bundle（应被拒绝）..."
-                        scope.launch { status = onLoadDynamic("BUNDLE_CONFLICT"); catalogLoad = catalogLoader(); outcome = null }
-                    },
-                ) { Text("① bundle 冲突", style = MaterialTheme.typography.bodySmall) }
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "加载共享类的 bundle（应走共享 loader）..."
-                        scope.launch { status = onLoadDynamic("BUNDLE_SHARED"); catalogLoad = catalogLoader(); outcome = null }
-                    },
-                ) { Text("② bundle 共享", style = MaterialTheme.typography.bodySmall) }
-            }
-            // WebView 嗅探：真 WebView 加载网页 → 拦截视频请求 → 播出画面
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        status = "启动 WebView 嗅探（加载网页 → 找视频地址）..."
-                        scope.launch {
-                            status = onLoadDynamic("SNIFF")
-                            catalogLoad = catalogLoader()
-                            outcome = null
-                        }
-                    },
-                ) { Text("WebView 嗅探", style = MaterialTheme.typography.bodySmall) }
-            }
-                }
             }
             if (status.isNotEmpty()) {
                 // 错误信息可能很长（例如 jar 契约不匹配的完整说明），限高三行并省略，

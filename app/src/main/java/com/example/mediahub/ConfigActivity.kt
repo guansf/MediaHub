@@ -17,7 +17,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -50,10 +49,6 @@ class ConfigActivity : ComponentActivity() {
                         Log.i(TAG, "[CHECK] config open vod after switch line=${AppState.activeLineName()}")
                         startActivity(Intent(this@ConfigActivity, VodActivity::class.java))
                     },
-                    onOpenSoak = {
-                        Log.i(TAG, "[CHECK] config open soak")
-                        startActivity(Intent(this@ConfigActivity, SoakActivity::class.java))
-                    },
                 )
             }
         }
@@ -72,7 +67,6 @@ fun ConfigScreen(
     initialSites: List<String>,
     onSwitch: (Int) -> String,
     onOpenVod: () -> Unit,
-    onOpenSoak: () -> Unit,
 ) {
     var active by remember { mutableStateOf(initialActive) }
     var sites by remember { mutableStateOf(initialSites) }
@@ -127,10 +121,6 @@ fun ConfigScreen(
             Spacer(Modifier.height(16.dp))
             Button(onClick = onOpenVod, modifier = Modifier.fillMaxWidth()) {
                 Text("查看点播片单（当前线路）")
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenSoak, modifier = Modifier.fillMaxWidth()) {
-                Text("稳定性压测（换台 50 次 + 长稳 54 分钟）")
             }
         }
     }
