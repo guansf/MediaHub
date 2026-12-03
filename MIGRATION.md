@@ -200,6 +200,9 @@ python tools/pack_migration.py [可选输出路径]
    杀进程重进仍是 112 个真频道。见清单第 22 节 / 报告第三十六轮。
    仍未做的只是「源本身失效时要换源」这类内容运营，不是工程缺口。
 
+0a. ~~**点播多仓线路切换**~~ → **已完成（2026-12-03 第 37 轮）**：`AppState.switchLine()` 原先写死 `mockRepo`，真实配置加载后 `realRepo` 里的 `urls[]` 线路列表用不上；改为按 mode 选 repo、重建 source 时 REAL 传 `AndroidHttp`、`applyKeySet`，DYNAMIC 明确报错。`ConfigActivity` 切线路移到 IO 线程（真实源线路会联网拉子配置），失败红字不改当前生效项，线路数据改为实时读 AppState（回前台 + 切换成功双触发），修掉「点播页加载真实源 back 回来列表还停在演示源」的快照问题。真机：加载 `/tv-multi.json` → 线路页显示线路甲/乙 → 点乙切到「多仓线路-乙」，`mode=REAL`。见清单 / 报告第三十七轮。
+   仍未做：杀进程后点播真实源不自动恢复（地址栏记住 URL 但要手动点加载；直播源有 `LiveSourceStore` 缓存能还原）。
+
 1. **桌面端 Tauri + mpv 骨架**：未开工。
 
 **工程化**

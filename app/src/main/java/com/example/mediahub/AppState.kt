@@ -568,14 +568,31 @@ object AppState {
         return repo?.state?.lineCount ?: 0
     }
 
-    /** 切换线路（仅演示源的多仓集合有意义）。真实源需在配置层重新加载。 */
+    /**
+     * 切换线路。演示源走 mockRepo，真实源走 realRepo（影视仓配置里的 urls[] 多仓集合）。
+     *
+     * 同步阻塞：真实源的线路指向另一份远程配置，走的是 [AndroidHttp]，可能联网。
+     * 调用方必须在 IO 线程；失败直接抛异常，此时 source/searchService 仍是切换前的，
+     * 不会把 App 留在一个「界面说切了、实际没切」的中间态。
+     */
     fun switchLine(index: Int): String {
-        val repo = mockRepo ?: throw IllegalStateException("demo config not loaded")
+        val repo = when (mode) {
+            SourceMode.REAL -> realRepo
+            SourceMode.DEMO -> mockRepo
+            SourceMode.DYNAMIC -> throw IllegalStateException("动态源没有线路列表，无法切换")
+        } ?: throw IllegalStateException("config not loaded (mode=$mode)")
         val before = activeLineName()
         val state = repo.switchLine(index)
-        source = SourceFactory.assemble(state.config, http = null)
-        searchService = SearchService(source.spider)
-        val msg = "line switch: $before -> ${state.activeLine?.name} sites=${state.config.sites.size} flags=${state.config.flags}"
+        // 真实配置要带真网络重建 spider，否则线路切了还是拿不到片单。
+        val assembled = SourceFactory.assemble(
+            state.config,
+            http = if (mode == SourceMode.REAL) AndroidHttp else null,
+        )
+        source = assembled
+        searchService = SearchService(assembled.spider)
+        applyKeySet(state.config.keySet)
+        val msg = "line switch: $before -> ${state.activeLine?.name} mode=$mode " +
+            "sites=${state.config.sites.size} flags=${state.config.flags}"
         lastSwitchLog = msg
         android.util.Log.i("MediaHub", "[CHECK] $msg")
         return msg

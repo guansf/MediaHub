@@ -25,11 +25,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 class ConfigActivity : ComponentActivity() {
+
+    /** 页面回到前台时 +1，强制重读 AppState：从点播页加载真实源后 back 回来，线路列表要跟着换。 */
+    private val resumeVersion = mutableStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        resumeVersion.value += 1
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,13 +47,15 @@ class ConfigActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 ConfigScreen(
-                    initialActive = AppState.activeLineName(),
-                    lines = AppState.lines(),
-                    initialSites = AppState.sites(),
+                    version = resumeVersion.value,
                     onSwitch = { index ->
-                        val msg = AppState.switchLine(index)
-                        Log.i(TAG, "[CHECK] $msg")
-                        msg
+                        // 真实源的线路指向另一份远程配置，switchLine 会联网，必须在 IO 线程。
+                        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { AppState.switchLine(index) }
+                        }
+                        result.onSuccess { msg -> Log.i(TAG, "[CHECK] $msg") }
+                            .onFailure { e -> Log.e(TAG, "[CHECK] line switch failed: ${e.message}") }
+                        result
                     },
                     onOpenVod = {
                         Log.i(TAG, "[CHECK] config open vod after switch line=${AppState.activeLineName()}")
@@ -62,15 +74,20 @@ class ConfigActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConfigScreen(
-    initialActive: String,
-    lines: List<Pair<String, String>>,
-    initialSites: List<String>,
-    onSwitch: (Int) -> String,
+    version: Int,
+    onSwitch: suspend (Int) -> Result<String>,
     onOpenVod: () -> Unit,
 ) {
-    var active by remember { mutableStateOf(initialActive) }
-    var sites by remember { mutableStateOf(initialSites) }
+    // 线路数据一律从 AppState 实时读，不再进 Composable 时快照一份。
+    // version（回前台）和 lastMsg（切换成功）任一变化都触发重读，
+    // 否则从点播页加载真实源 back 回来，列表还停在演示源那三条。
     var lastMsg by remember { mutableStateOf("") }
+    var switching by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val active = remember(version, lastMsg) { AppState.activeLineName() }
+    val lines = remember(version, lastMsg) { AppState.lines() }
+    val sites = remember(version, lastMsg) { AppState.sites() }
+    val flags = remember(version, lastMsg) { AppState.flags() }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("MediaHub · 线路管理") }) }
@@ -86,9 +103,20 @@ fun ConfigScreen(
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                         .clickable {
-                            lastMsg = onSwitch(index)
-                            active = name
-                            sites = AppState.sites()
+                            if (switching) return@clickable
+                            switching = true
+                            lastMsg = "切换中：$name…"
+                            scope.launch {
+                                val result = onSwitch(index)
+                                result.onSuccess { msg ->
+                                    // lastMsg 变化会触发上面 remember 重读 AppState 的线路/站点/标识。
+                                    lastMsg = msg
+                                }.onFailure { e ->
+                                    // 失败不能改 active：AppState 里 source 也没切，界面必须跟它一致。
+                                    lastMsg = "切换失败：${e.message ?: e.javaClass.simpleName}"
+                                }
+                                switching = false
+                            }
                         }
                 ) {
                     Column(Modifier.padding(14.dp)) {
@@ -111,11 +139,15 @@ fun ConfigScreen(
             sites.forEach { site ->
                 Text("  · $site", style = MaterialTheme.typography.bodyMedium)
             }
-            Text("VIP 标识：${AppState.flags().joinToString(", ").ifEmpty { "无" }}", style = MaterialTheme.typography.bodySmall)
+            Text("VIP 标识：${flags.joinToString(", ").ifEmpty { "无" }}", style = MaterialTheme.typography.bodySmall)
 
             if (lastMsg.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text(lastMsg, style = MaterialTheme.typography.bodySmall, color = Color(0xFF2E7D32))
+                Text(
+                    lastMsg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (lastMsg.contains("切换失败")) Color(0xFFC62828) else Color(0xFF2E7D32),
+                )
             }
 
             Spacer(Modifier.height(16.dp))
