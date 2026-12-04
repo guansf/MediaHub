@@ -134,6 +134,22 @@ class VodActivity : ComponentActivity() {
             }
         }
 
+        // 用指定地址加载点播源，等价于在界面上「改」地址再点「加载配置源」。
+        // 存在的理由：中文域名没法用 `adb shell input text` 输入，而这个入口能拿到
+        // adb 传进来的 UTF-8 参数，验证的正是「用户手填中文地址」这条真实路径。
+        val presetUrl = intent.getStringExtra("vodSourceUrl")
+        if (!presetUrl.isNullOrBlank() && savedInstanceState == null) {
+            Log.i(TAG, "[CHECK] vod source preset via intent url=$presetUrl")
+            // 先落盘再建界面：地址框的初始值来自 store，晚一步写就会先显示旧地址
+            VodSourceStore.get(this).save(presetUrl)
+            lifecycleScope.launch {
+                // 先等启动恢复跑完，否则恢复线程可能拿旧地址把刚设的地址覆盖掉
+                AppState.awaitRestore()
+                loadReal(presetUrl)
+                labelState = sourceLabel()
+            }
+        }
+
         setContent {
             MaterialTheme {
                 VodScreen(

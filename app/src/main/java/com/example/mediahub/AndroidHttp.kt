@@ -5,6 +5,7 @@ import com.example.mediahub.core.dynamic.TransferFailures
 import com.example.mediahub.core.net.HttpGet
 import com.example.mediahub.core.net.HttpPost
 import com.example.mediahub.core.net.NetworkException
+import com.example.mediahub.core.net.UrlIdn
 import com.example.mediahub.shim.ShimHttpBridge
 import java.net.HttpURLConnection
 import java.net.URL
@@ -73,7 +74,7 @@ object AndroidHttp : HttpGet, HttpPost {
         timeoutMs: Int,
     ): ShimHttpBridge.ShimResult {
         val conn = try {
-            URL(url).openConnection() as HttpURLConnection
+            URL(UrlIdn.toAscii(url)).openConnection() as HttpURLConnection
         } catch (e: Exception) {
             throw java.io.IOException("bad url: $url", e)
         }
@@ -157,7 +158,7 @@ object AndroidHttp : HttpGet, HttpPost {
         consume: (TransferMeta, java.io.InputStream) -> Unit,
     ): TransferMeta {
         val conn = try {
-            URL(url).openConnection() as HttpURLConnection
+            URL(UrlIdn.toAscii(url)).openConnection() as HttpURLConnection
         } catch (e: Exception) {
             throw NetworkException("bad url: $url", e)
         }
@@ -201,7 +202,7 @@ object AndroidHttp : HttpGet, HttpPost {
         contentType: String?,
     ): String {
         val conn = try {
-            URL(url).openConnection() as HttpURLConnection
+            URL(UrlIdn.toAscii(url)).openConnection() as HttpURLConnection
         } catch (e: Exception) {
             throw NetworkException("bad url: $url", e)
         }
