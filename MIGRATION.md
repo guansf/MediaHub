@@ -229,6 +229,10 @@ python tools/pack_migration.py [可选输出路径]
    `SourceTitle`（手写 > 配置自报 > 地址推导，中文域名 punycode 反解），`AppState.sourceTitle`
    作为单一事实来源，标题/状态行/线路页统一说「配置源」，站点名只留日志；展开态可手写显示名。
    见报告第四十三轮 / 清单「点播源名显示配置源」节。
+   追加：地址框显示用户填的原文（`http://www.饭太硬.net/tv`），但中文域名不能直接丢给
+   `HttpURLConnection`，新增 `core/net/UrlIdn`（只转 authority 里的 host）在 `AndroidHttp`
+   三处建连接前调用；保存与展示保持原文。真机 `config payload ok sites=50`、冷启动自动恢复、
+   片单 20 条。见报告 43.5 / 清单「中文域名配置地址」节。
 
 1. **桌面端 Tauri + mpv 骨架**：未开工。
 
