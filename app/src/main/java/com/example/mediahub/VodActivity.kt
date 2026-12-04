@@ -63,6 +63,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * 加载真实源的结果。
+ *
+ * [ok] 不能靠 message 前缀猜：成功要落盘地址，失败要回滚输入框，
+ * 两件事正好相反，靠字符串判断迟早出错。
+ */
+data class LoadOutcome(val ok: Boolean, val message: String)
 class VodActivity : ComponentActivity() {
 
     private val spider get() = AppState.source.spider
@@ -768,20 +775,26 @@ class VodActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun loadReal(url: String): String = withContext(Dispatchers.IO) {
+    private suspend fun loadReal(url: String): LoadOutcome = withContext(Dispatchers.IO) {
         try {
             AppState.loadRealSource(url, this@VodActivity)
+            // 只有加载成功才记住地址。失败也落盘的话，下次启动会拿这个坏地址自动恢复，
+            // 表现成「昨天还能看，今天重进掉回演示片单」，而且真凶藏在一行日志里。
+            VodSourceStore.get(this@VodActivity).save(url)
             Log.i(TAG, "[CHECK] real source ready url=$url parsers=${AppState.source.dispatcher.resolverNames}")
             labelState = sourceLabel()
             val site = AppState.source.site?.name
-            if (AppState.lastConfigFromCache) {
-                "已用离线缓存加载：$site（网络不可用，站点列表是上次保存的）"
-            } else {
-                "真实源已加载：$site"
-            }
+            LoadOutcome(
+                ok = true,
+                message = if (AppState.lastConfigFromCache) {
+                    "已用离线缓存加载：$site（网络不可用，站点列表是上次保存的）"
+                } else {
+                    "真实源已加载：$site"
+                },
+            )
         } catch (e: Exception) {
             Log.e(TAG, "[CHECK] real source failed: ${e.message}")
-            "加载失败：${e.message}"
+            LoadOutcome(ok = false, message = "加载失败：${e.message}")
         }
     }
 
@@ -975,7 +988,7 @@ fun VodScreen(
     onOpenFavorite: (Favorite) -> Unit,
     onResumeFavorite: (Favorite) -> Unit,
     onRemoveFavorite: (Favorite) -> Unit,
-    onLoadReal: suspend (String) -> String,
+    onLoadReal: suspend (String) -> LoadOutcome,
     onClearReal: () -> String,
     onLoadDynamic: suspend (String) -> String,
 ) {
@@ -1215,14 +1228,17 @@ fun VodScreen(
                         return@Button
                     }
                     status = "加载中..."
-                    // 记住这次用的地址：启动时据此自动恢复真实源（含输入框里改过的）
-                    vodStore.save(realUrl)
                     scope.launch {
-                        val msg = onLoadReal(realUrl)
+                        val result = onLoadReal(realUrl)
+                        if (!result.ok) {
+                            // 失败把输入框回滚到实际生效的地址：否则会出现「框里写着 A，
+                            // 片单还是 B」的错位，用户以为 A 生效了。
+                            realUrl = vodStore.url()
+                        }
                         val load = catalogLoader()
                         catalogLoad = load
                         outcome = null
-                        status = msg + catalogSuffix(load)
+                        status = result.message + catalogSuffix(load)
                     }
                 }) { Text("加载真实源") }
                 Spacer(Modifier.padding(8.dp))

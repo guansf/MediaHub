@@ -446,6 +446,15 @@ object AppState {
             autoLoadCsp(context, cspSite, state.config.spider)
         } else null
         val effective = if (autoSpider != null) assembled.copy(spider = autoSpider, site = cspSite) else assembled
+        // 到这里还没有 site，说明配置里一个能直连的采集接口都没有（全是 csp_ 脚本爬虫
+        // 或 JS 站点），csp 也没装配起来。此时不能把 JsonApiSpider 留下——它会拿
+        // `csp_Xxx` 当域名去拼 URL，UI 报 `bad url: csp_Xxx?ac=videolist`，用户根本
+        // 看不出是配置不支持。直接抛人话，让点播页红字说清原因并保留原源。
+        if (effective.site == null) {
+            val why = SourceFactory.explainUnsupported(state.config)
+            android.util.Log.i("MediaHub", "[CHECK] real source unsupported: $why")
+            throw IllegalStateException(why)
+        }
         realRepo = repo
         source = effective
         searchService = SearchService(effective.spider)
@@ -571,6 +580,15 @@ object AppState {
                         "MediaHub",
                         "[CHECK] vod source auto restore failed url=$url err=${e.message}",
                     )
+                    // 网络问题留着地址（下次联网还能恢复）；配置本身不支持就清掉：
+                    // 留着它每次启动都失败，地址栏还写着这份配置，看着像「配了但没生效」。
+                    if (e !is NetworkException) {
+                        VodSourceStore.get(context).clear()
+                        android.util.Log.i(
+                            "MediaHub",
+                            "[CHECK] vod source address cleared: 配置不受支持，避免下次启动重复失败",
+                        )
+                    }
                 } finally {
                     signal.complete(Unit)
                 }

@@ -55,10 +55,94 @@ object SourceFactory {
         return AssembledSource(spider, dispatcher, site, config.parses, flags)
     }
 
-    /** 优先选 type=1（JSON API），其次任意带 api 的站点。 */
+    /**
+     * 优先选 type=1（JSON API），其次任意能直连的采集接口。
+     *
+     * 判据必须是「api 是 http(s) 地址」，不能只看非空：TVBox 生态里 `csp_Xxx`
+     * 和 `xxx.js` 也写在 api 字段里，它们靠 spider jar / JS 引擎执行，不是可请求的
+     * 接口地址。旧实现把 `csp_DouDouGuard` 当 URL 塞进 [JsonApiSpider]，真机表现
+     * 就是片单报 `bad url: csp_DouDouGuard?ac=videolist&pg=1`。
+     */
     private fun pickSite(sites: List<Site>): Site? =
-        sites.firstOrNull { it.type == 1 && it.api.isNotBlank() }
-            ?: sites.firstOrNull { it.api.isNotBlank() }
+        sites.firstOrNull { it.type == 1 && isDirectApi(it) }
+            ?: sites.firstOrNull { isDirectApi(it) }
+
+    /**
+     * api 是可直接 HTTP 请求的采集接口地址（苹果CMS 那种 `.../api.php/provide/vod`）。
+     *
+     * 两道排除，都是真机上踩出来的：
+     * 1. `csp_Xxx` 根本不是 URL，是 spider jar 里的类名；
+     * 2. drpy 站点也把脚本地址写在 api 里（`https://.../drpy2.min.js`），它确实是
+     *    合法 http 地址，但请求回来是 JS 源码，JSON 解析必然失败。
+     */
+    private fun isDirectApi(site: Site): Boolean {
+        val api = site.api.trim()
+        if (!api.startsWith("http://", ignoreCase = true) &&
+            !api.startsWith("https://", ignoreCase = true)
+        ) return false
+        return !isScriptFile(api)
+    }
+
+    /** 地址路径部分，去掉 query / hash，用来判断扩展名。 */
+    private fun apiPath(api: String): String =
+        api.trim().substringBefore('?').substringBefore('#').lowercase()
+
+    /** 指向脚本文件的地址：`*.js` / `*.mjs`，或路径里带 drpy 引擎。 */
+    private fun isScriptFile(api: String): Boolean {
+        val path = apiPath(api)
+        return path.endsWith(".js") || path.endsWith(".mjs") || path.contains("drpy")
+    }
+
+    /** 站点能力统计：本 App 点播只认 type=1 的 HTTP 采集接口。 */
+    data class SiteCapability(
+        /** 配置里站点总数。 */
+        val total: Int,
+        /** 能直接用的采集接口数量。 */
+        val collect: Int,
+        /** 依赖 spider jar 的脚本爬虫（`csp_*`）。 */
+        val jar: Int,
+        /** 依赖外部 JS 引擎的站点（`drpy`、`*.js`）。 */
+        val script: Int,
+        /** 认不出的其它写法。 */
+        val other: Int,
+    ) {
+        val usable: Boolean get() = collect > 0
+    }
+
+    fun inspect(config: AppConfig): SiteCapability {
+        var collect = 0
+        var jar = 0
+        var script = 0
+        var other = 0
+        for (site in config.sites) {
+            val api = site.api.trim()
+            when {
+                isDirectApi(site) -> collect++
+                api.startsWith("csp_", ignoreCase = true) -> jar++
+                isScriptFile(api) -> script++
+                else -> other++
+            }
+        }
+        return SiteCapability(config.sites.size, collect, jar, script, other)
+    }
+
+    /**
+     * 配置一个能用的站点都没有时，给用户看的原因。
+     *
+     * 说得越具体越好懂：告诉他有几个站、为什么用不了、下一步该换什么。
+     * 绝不退回演示源假装成功——那会让人以为在看真实片单。
+     */
+    fun explainUnsupported(config: AppConfig): String {
+        val cap = inspect(config)
+        if (cap.total == 0) return "配置里没有任何站点，换个配置地址试试"
+        val reasons = buildList {
+            if (cap.jar > 0) add("${cap.jar} 个脚本爬虫（需要配套 spider jar）")
+            if (cap.script > 0) add("${cap.script} 个 JS 站点（需要内置 JS 引擎）")
+            if (cap.other > 0) add("${cap.other} 个未知类型")
+        }.joinToString("、")
+        return "这份配置的 ${cap.total} 个站点都不支持：$reasons。" +
+            "本 App 点播只接采集接口（type=1），换一份含采集接口的配置即可"
+    }
 
     /** ext 支持两类写法：a=1&b=2，或独立 url。后者跳过，避免污染查询串。 */
     private fun parseExt(ext: String): Map<String, String> {

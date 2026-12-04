@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** 内存 HTTP：记录请求 URL，按规则返回响应体，不碰真实网络。 */
@@ -233,8 +234,7 @@ class RealSourceTest {
     }
 
     @Test
-    fun `真实 fetcher 加载远程配置并装配`() {
-        val configText = """
+    fun `真实 fetcher 加载远程配置并装配`() {        val configText = """
             {"sites":[{"key":"r1","name":"远程站","type":1,"api":"$api"}],
              "parses":["https://parse.example.com/api"],"flags":["VIP"]}
         """.trimIndent()
@@ -261,5 +261,69 @@ class RealSourceTest {
         assertEquals(103, Json.int(103))
         assertEquals(103, Json.int("103"))
         assertEquals(0, Json.int(null))
+    }
+
+    // ===== 配置兼容性：非采集接口不能当 URL 用 =====
+
+    /** 饭太硬那类配置的真实形态：站点全是 csp_ 脚本爬虫与 drpy JS 站。 */
+    private val scriptOnlyConfig = AppConfig(
+        sites = listOf(
+            Site("点我切源", "片单", 3, "csp_DouDouGuard"),
+            Site("玩偶", "玩偶哥哥", 3, "csp_WoGGGuard"),
+            Site("虎牙js", "虎牙直播", 3, "https://cdn.example.com/drpy2.min.js"),
+        ),
+        spider = "https://cdn.example.com/spider.jpg;md5;abc",
+    )
+
+    @Test
+    fun `全是脚本站点时不挑站点 也不把 csp_ 当采集接口`() {
+        val source = SourceFactory.assemble(scriptOnlyConfig, FakeHttp { listJson })
+
+        // 旧实现会挑中 csp_DouDouGuard 塞给 JsonApiSpider，请求拼成 csp_X?ac=videolist
+        assertNull(source.site)
+        assertFalse(SourceFactory.isReal(source))
+    }
+
+    @Test
+    fun `站点能力统计分得清采集接口 脚本爬虫与 JS 站`() {
+        val cap = SourceFactory.inspect(scriptOnlyConfig)
+
+        assertEquals(3, cap.total)
+        assertEquals(0, cap.collect)
+        assertEquals(2, cap.jar)
+        assertEquals(1, cap.script)
+        assertFalse(cap.usable)
+    }
+
+    @Test
+    fun `不可用配置的提示要说清数量 原因与下一步`() {
+        val why = SourceFactory.explainUnsupported(scriptOnlyConfig)
+
+        assertTrue("3 个站点" in why, why)
+        assertTrue("脚本爬虫" in why, why)
+        assertTrue("JS 站点" in why, why)
+        assertTrue("type=1" in why, why)
+    }
+
+    @Test
+    fun `有采集接口时优先选它 忽略脚本站点`() {
+        val mixed = AppConfig(
+            sites = listOf(
+                Site("csp", "脚本站", 3, "csp_XxxGuard"),
+                Site("api", "采集站", 1, api),
+            ),
+        )
+        val source = SourceFactory.assemble(mixed, FakeHttp { listJson })
+
+        assertEquals("采集站", source.site?.name)
+        assertTrue(SourceFactory.isReal(source))
+        assertEquals(1, SourceFactory.inspect(mixed).collect)
+    }
+
+    @Test
+    fun `站点为空时提示换配置 而不是留空 说未命名`() {
+        val why = SourceFactory.explainUnsupported(AppConfig(sites = emptyList()))
+
+        assertTrue("没有任何站点" in why, why)
     }
 }

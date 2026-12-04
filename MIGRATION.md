@@ -205,6 +205,17 @@ python tools/pack_migration.py [可选输出路径]
    关于线路甲乙的 127.0.0.1：那是第 37 轮验证造的 mock 配置残留，非真实配置；饭太硬 `www.饭太硬.cc/tv` 解开是 50 站点全 type=3 `csp_*` 脚本爬虫 + 5 lives、无 `urls`/`parses`，本 App 点播只认 type=1 JSON API，故**只能直播不能点播**。真实点播需用户提供含 type=1 站点的 TVBox 配置地址。
    2026-12-03 按用户选择已清除测试残留：删构建期 `MOCK_SITE_URL` 与地址栏兜底、点播页加「清除地址」按钮，真机不再出现 127.0.0.1；自动恢复能力保留，填真实地址即生效。见报告 38.4。
 
+0b. ~~**点播能看剧/电影/动漫**~~ → **已跑通（2026-12-04 第 41 轮）**。第 40 轮卡在饭太硬的加固 spider jar，
+   本轮先排除 drpy 路线（`drpy2.min.js` 是 ES Module，8 个 import 里 2 个指向影视仓私有 `assets://js/lib/`，
+   Rhino 1.7.14 不支持 `import`/`export`，要跑得换 JS 引擎 + 补 8 个库，暂不投入），再确认**直播源与点播源
+   本就是两个独立入口**：直播留饭太硬（112 频道），点播填含 `type=1` 采集接口的配置即可。真机实测
+   `https://ys.cxkjg.cn/api/provide/tvbox`（创享影视，9 站全 type=1）→ 分类 6 个、片单 20 条、详情 8 条线路、
+   「朝九晚六 · 第1集」HLS 播放 1:02:56 失败 0、重启自动恢复。同时修掉一处真 bug：`pickSite` 只判
+   `api.isNotBlank()`，把 `csp_DouDouGuard` 当采集接口拼出 `bad url`；现改为 `isDirectApi()`（http(s) 且非
+   `.js`/`drpy`），配置全不支持时抛人话提示，地址只在加载成功时落盘、失败回滚，配置不受支持时自动恢复
+   清地址。见报告第四十一轮 / 清单「点播换配置跑通」节。
+   仍未做：跑 `csp_*` 需一份**未加固**的 spider jar（csp 链路已用 `thirdparty_spider.jar` 验证过）；跑 drpy 需换 JS 引擎。
+
 1. **桌面端 Tauri + mpv 骨架**：未开工。
 
 **工程化**
