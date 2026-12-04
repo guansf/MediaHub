@@ -34,19 +34,30 @@ object SourceFactory {
         config: AppConfig,
         http: HttpGet? = null,
         sniffBridge: SniffBridge? = null,
+        log: (String) -> Unit = {},
     ): AssembledSource {
         val flags = config.flags.ifEmpty { listOf("VIP") }
         val site = pickSite(config.sites)
+        // 配了多个采集接口就用多站爬虫：第一个挂了自动换下一个。
+        // 按 type=1 优先排：type=0 是早期 XML 接口，实测大多已停，不该占第一顺位。
+        // 单个接口时保持 JsonApiSpider，少一层间接，日志也更直白。
+        val collectSites = config.sites.filter { isDirectApi(it) }.sortedBy { if (it.type == 1) 0 else 1 }
 
-        val spider: Spider = if (http != null && site != null) {
-            JsonApiSpider(
+        val spider: Spider = when {
+            http == null -> MockSpider(siteNames = config.sites.map { it.name }, flags = flags)
+            collectSites.size > 1 -> MultiSiteSpider(
+                sites = collectSites,
+                http = http,
+                extraParams = { parseExt(it.ext) },
+                log = log,
+            )
+            site != null -> JsonApiSpider(
                 api = site.api,
                 http = http,
                 name = site.name,
                 extraParams = parseExt(site.ext),
             )
-        } else {
-            MockSpider(siteNames = config.sites.map { it.name }, flags = flags)
+            else -> MockSpider(siteNames = config.sites.map { it.name }, flags = flags)
         }
 
         val resolvers = buildResolvers(config.parses, http, flags.toSet(), sniffBridge)
@@ -175,5 +186,6 @@ object SourceFactory {
     }
 
     /** 供 UI 展示：当前源是真实站还是演示站。 */
-    fun isReal(source: AssembledSource): Boolean = source.spider is JsonApiSpider
+    fun isReal(source: AssembledSource): Boolean =
+        source.spider is JsonApiSpider || source.spider is MultiSiteSpider
 }

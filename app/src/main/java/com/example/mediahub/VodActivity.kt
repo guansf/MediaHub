@@ -261,7 +261,9 @@ class VodActivity : ComponentActivity() {
         // 动态源的名字本身已带来源类型（JS / JAR / CSP），再拼「动态源 ·」会把
         // TopAppBar 撑成两行，把下方列表又挤掉一截
         AppState.mode == AppState.SourceMode.DYNAMIC -> AppState.source.spider.name.removeSuffix(" 动态源")
-        AppState.isReal -> "真实源 · ${AppState.source.site?.name ?: "?"}"
+        // 用 spider.name 而不是 site.name：多站配置要等首页拉完才锁定实际站点，
+        // 锁定前显示「多站（16）」比显示第一个（可能是挂掉的）站名更诚实。
+        AppState.isReal -> "真实源 · ${AppState.source.spider.name}"
         else -> "演示源 · ${AppState.activeLineName()}"
     }
 
@@ -689,7 +691,7 @@ class VodActivity : ComponentActivity() {
                 Log.i(
                     TAG,
                     "[CHECK] vod catalog: ${ok.items.size} origin=${ok.origin} " +
-                        "mode=${AppState.mode} site=$siteId",
+                        "mode=${AppState.mode} site=$siteId active=${AppState.source.spider.name}",
                 )
                 ok
             } catch (e: Exception) {
@@ -704,6 +706,9 @@ class VodActivity : ComponentActivity() {
         }
         // 分类表跟着片单一起刷新：换源之后分类必然不同，不刷新就会拿旧源的分类去查新源
         refreshCategories()
+        // 多站配置要到 homeContent 才锁定实际站点，标题得在这之后重算一次，
+        // 否则一直显示「多站（16）」或者第一个（可能是挂掉的）站名。
+        labelState = sourceLabel()
         // 收藏也要跟着重算：片单重载等于「站点可能变了」，而收藏是按站点隔离的。
         // 少这一步，换源后顶栏还挂着上一个源的收藏数，点进去一条都没有。
         refreshFavorites()

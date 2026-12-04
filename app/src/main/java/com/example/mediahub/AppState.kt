@@ -432,16 +432,20 @@ object AppState {
             throw NetworkException("加载真实配置失败: $url (${e.message})", e)
         }
         lastConfigFromCache = state.fromCache
-        val assembled = SourceFactory.assemble(state.config, http = AndroidHttp)
-        // 配置里没有 type=1 的 JSON API 站点时，SourceFactory 会退到「任意带 api 的站点」；
-        // 若那正好是 csp_ 站点，说明点播能力全在远端 spider jar 里（影视仓就是这套）。
-        // 这里自动装配第一个 csp 站点；失败只记日志、保留原 assembled，绝不把真实源打回演示源。
+        val assembled = SourceFactory.assemble(
+            state.config,
+            http = AndroidHttp,
+            log = { android.util.Log.i("MediaHub", "[CHECK] $it") },
+        )
+        // 没有任何能直连的采集接口时，才轮到 csp：点播能力全在远端 spider jar 里（影视仓就是这套）。
+        // 判据用 assembled.site == null 而不是「site 是 csp_」——pickSite 现在只认 http(s) 采集接口，
+        // csp_ 永远不会被选成 site，按旧条件写会永远不触发。
         val cspSite = state.config.sites.firstOrNull {
             it.api.startsWith(CspResolver.PREFIX, ignoreCase = true)
         }
         val autoSpider = if (
             context != null && cspSite != null && state.config.spider.isNotBlank() &&
-            assembled.site?.api?.startsWith(CspResolver.PREFIX, ignoreCase = true) == true
+            assembled.site == null
         ) {
             autoLoadCsp(context, cspSite, state.config.spider)
         } else null

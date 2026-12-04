@@ -214,6 +214,9 @@ python tools/pack_migration.py [可选输出路径]
    `api.isNotBlank()`，把 `csp_DouDouGuard` 当采集接口拼出 `bad url`；现改为 `isDirectApi()`（http(s) 且非
    `.js`/`drpy`），配置全不支持时抛人话提示，地址只在加载成功时落盘、失败回滚，配置不受支持时自动恢复
    清地址。见报告第四十一轮 / 清单「点播换配置跑通」节。
+   追加（同日）：多采集接口配置新增 `MultiSiteSpider` 换站（`type=1` 优先、失败过的站排后、空片单也换、
+   全挂报每站原因），修掉「只取第一个站点、第一个挂了整份配置就废」的问题。真机小马 62 站配置：
+   电影天堂 12s 超时后自动切到天涯，片单 20 条。见报告 41.6。
    仍未做：跑 `csp_*` 需一份**未加固**的 spider jar（csp 链路已用 `thirdparty_spider.jar` 验证过）；跑 drpy 需换 JS 引擎。
 
 1. **桌面端 Tauri + mpv 骨架**：未开工。
