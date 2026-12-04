@@ -23,6 +23,8 @@ public class OkHttpClient {
 
     private final int connectTimeoutMs;
     private final int readTimeoutMs;
+    private final Dispatcher dispatcher = new Dispatcher();
+    private final ConnectionPool connectionPool = new ConnectionPool();
 
     public OkHttpClient() {
         this(15_000, 15_000);
@@ -32,6 +34,9 @@ public class OkHttpClient {
         this.connectTimeoutMs = connectTimeoutMs;
         this.readTimeoutMs = readTimeoutMs;
     }
+
+    public Dispatcher dispatcher() { return dispatcher; }
+    public ConnectionPool connectionPool() { return connectionPool; }
 
     public Call newCall(Request request) {
         return new ShimCall(request, connectTimeoutMs, readTimeoutMs);
@@ -70,6 +75,27 @@ public class OkHttpClient {
         public Builder followRedirects(boolean value) { return this; }
         public Builder followSslRedirects(boolean value) { return this; }
         public Builder retryOnConnectionFailure(boolean value) { return this; }
+
+        // 真实爬虫拿这些配置项做过「新客户端 = 老客户端 + 改一处」，方法不存在就是
+        // NoSuchMethodError（编译期签名写死在 jar 里）。垫片不实现拦截链，吞掉即可。
+        //
+        // 参数类型必须精确：jar 是按 `(Ljavax/net/ssl/HostnameVerifier;)` 这种完整签名
+        // invoke-virtual 的，写成 Object 就等于没有这个方法（本轮实测踩过）。
+        public Builder dns(Dns dns) { return this; }
+        public Builder dispatcher(Dispatcher dispatcher) { return this; }
+        public Builder connectionPool(ConnectionPool pool) { return this; }
+        public Builder addInterceptor(Interceptor interceptor) { return this; }
+        public Builder addNetworkInterceptor(Interceptor interceptor) { return this; }
+        public Builder proxy(java.net.Proxy proxy) { return this; }
+        public Builder proxySelector(java.net.ProxySelector selector) { return this; }
+        public Builder hostnameVerifier(javax.net.ssl.HostnameVerifier verifier) { return this; }
+        public Builder sslSocketFactory(javax.net.ssl.SSLSocketFactory factory) { return this; }
+        public Builder sslSocketFactory(
+            javax.net.ssl.SSLSocketFactory factory, javax.net.ssl.X509TrustManager manager) { return this; }
+        public Builder callTimeout(long timeout, TimeUnit unit) { return this; }
+        public Builder pingInterval(long interval, TimeUnit unit) { return this; }
+        public Builder connectionSpecs(java.util.List<?> specs) { return this; }
+        public Builder protocols(java.util.List<?> protocols) { return this; }
 
         public OkHttpClient build() {
             return new OkHttpClient(connectTimeoutMs, readTimeoutMs);

@@ -217,7 +217,13 @@ python tools/pack_migration.py [可选输出路径]
    追加（同日）：多采集接口配置新增 `MultiSiteSpider` 换站（`type=1` 优先、失败过的站排后、空片单也换、
    全挂报每站原因），修掉「只取第一个站点、第一个挂了整份配置就废」的问题。真机小马 62 站配置：
    电影天堂 12s 超时后自动切到天涯，片单 20 条。见报告 41.6。
-   仍未做：跑 `csp_*` 需一份**未加固**的 spider jar（csp 链路已用 `thirdparty_spider.jar` 验证过）；跑 drpy 需换 JS 引擎。
+   仍未做：跑 drpy 需换 JS 引擎（`drpy2.min.js` 是 ES Module，Rhino 1.7.14 不支持 import/export）。
+   加壳 csp jar 已打通（同日第 42 轮）：R8 keep 垫片包名 → `Init.init` / `DexNative` 解密 → `Init.getSpider`，
+   补 okhttp3 的 `Dns`/`Interceptor`/`ConnectionPool`/`Dispatcher` 与 gson `PojoBinder`，
+   自动装配改为「按 `supportsVideo()` 挑能播的站」（配置里第一个 `csp_DouDouGuard` 其实叫「片单」，
+   只有列表没有详情/播放），本地反代启动即绑 9978 并应答 `do=ck` 探测，`ProxyLocal` 兼容 catvod 的
+   `do=m3u8|key|media`。真机饭太硬配置：片单 20 条 / 分类 22 个 → 详情 → 播放 24:01 HLS 失败 0。
+   见报告第四十二轮 / 清单「饭太硬 csp 站点真机播通」节。
 
 1. **桌面端 Tauri + mpv 骨架**：未开工。
 

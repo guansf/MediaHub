@@ -62,7 +62,30 @@
 -keep class com.example.mediahub.core.dynamic.JsSpiderHost$* { *; }
 
 # -----------------------------------------------------------------------------
-# 4. 其他
+# 4. TVBox / catvod 生态垫片
+#
+# 配置里 csp_Xxx 站点的实现全在**外部 jar** 里，那些字节码写死了：
+#     super com/github/catvod/crawler/Spider
+#     invokevirtual com/github/catvod/crawler/Spider;.homeContent:(Z)Ljava/lang/String;
+# 宿主必须提供同名同签名的类。R8 只看得到我们自己 Kotlin 里的 `CatVodSpider::class.java`
+# 类型引用，看不到 jar 侧那条边，于是默认会重命名/裁剪这些类。
+# 真机表现（本轮实测）：壳 jar 能解出真 dex，但一解析父类就
+#     NoClassDefFoundError: Failed resolution of Lcom/github/catvod/crawler/Spider;
+# APK 里搜 `com/github/catvod/crawler/Spider` 是 -1，即类名已被混淆掉。
+# debug 包正常、release 包必现 —— 和第 2 节是完全同一个坑。
+#
+# 顺带保住 jar 会直接引用的三套第三方 runtime：它们的类名同样由 jar 字节码写死，
+# 被重命名后 jar 里 `new com.google.gson.Gson()` 一样会 NoClassDefFoundError。
+# -----------------------------------------------------------------------------
+-keep class com.github.catvod.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class org.jsoup.** { *; }
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-dontwarn com.github.catvod.**
+
+# -----------------------------------------------------------------------------
+# 5. 其他
 # -----------------------------------------------------------------------------
 
 # 枚举的 values()/valueOf() 在部分路径下被反射调用；项目里枚举不多，整表保留更省心。

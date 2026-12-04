@@ -130,11 +130,18 @@ class LoopbackProbeServer(private val context: Context) {
     @Synchronized
     fun start() {
         if (running.get()) return
+        // 先试 catvod 生态的约定端口 9978：spider jar 里 `ProxyOrigin` 会直接连这个端口
+        // 问「反代地址是什么」，绑定不到就退回系统分配 —— 我们自己的地址始终走
+        // LocalProxyBridge 注册的真实端口，不依赖这个数字。
         val ss = try {
-            ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+            ServerSocket(PREFERRED_PORT, 8, InetAddress.getByName("127.0.0.1"))
         } catch (e: Exception) {
-            Log.e(TAG, "[CHECK] probe server start failed: ${e.message}")
-            return
+            try {
+                ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+            } catch (e2: Exception) {
+                Log.e(TAG, "[CHECK] probe server start failed: ${e2.message}")
+                return
+            }
         }
         serverSocket = ss
         port = ss.localPort
@@ -216,6 +223,25 @@ class LoopbackProbeServer(private val context: Context) {
                         ).toByteArray(),
                 )
                 out.write(bytes)
+                out.flush()
+                return
+            }
+
+            // catvod 的端口探测端点：`GET /proxy?do=ck`。
+            // jar 启动时从 9978 起扫端口，逐个连上来问这一句；只有回 2xx 才认定
+            // 「宿主反代就在这里」，否则继续往后扫，扫完都没命中就把端口置成 -1，
+            // 播放地址变成 `http://127.0.0.1:-1/proxy?...`，播放器直接失败。
+            // 这里回 200 + "ok" 把它钉在 9978 上。
+            if (path.startsWith("/proxy") && isProxyCheck(path)) {
+                val body = "ok".toByteArray()
+                Log.i(TAG, "[CHECK] proxy check ok path=${path.take(60)}")
+                out.write(
+                    (
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                            "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                        ).toByteArray(),
+                )
+                out.write(body)
                 out.flush()
                 return
             }
@@ -660,6 +686,12 @@ class LoopbackProbeServer(private val context: Context) {
             """"list":[$list]}"""
     }
 
+    /** query 里是否带 `do=ck`（catvod 的存活探测）。 */
+    private fun isProxyCheck(path: String): Boolean =
+        path.substringAfter('?', "")
+            .split('&')
+            .any { it == "do=ck" || it == "do=check" }
+
     private fun writeHead(out: BufferedOutputStream, code: Int, mime: String, length: Int) {
         val reason = when (code) {
             200 -> "OK"
@@ -717,5 +749,8 @@ class LoopbackProbeServer(private val context: Context) {
     companion object {
         private const val TAG = "MediaHub"
         private const val UA_PROXY = "Mozilla/5.0 (Linux; Android 9; MediaHub-Proxy/0.1)"
+
+        /** catvod 生态里本地反代的约定端口。 */
+        const val PREFERRED_PORT = 9978
     }
 }

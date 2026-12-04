@@ -42,6 +42,36 @@ class ProxyLocalTest {
         assertNull(ProxyLocal.parseQuery(""))
     }
 
+    /**
+     * catvod/TVBox 的写法：`do=m3u8|key|media`。
+     *
+     * 这是 spider jar 自己在 `playerContent` 里拼的，格式改不了 —— 不认它，
+     * 真机上表现就是「jar 把地址改成 127.0.0.1 上的反代，但宿主解析不出来，返回 400」，
+     * 播放器拿到 400 后报解码失败，看起来像源挂了。
+     */
+    @Test
+    fun parseQueryAcceptsCatVodDoParam() {
+        val m3u8 = ProxyLocal.parseQuery(
+            "do=m3u8&url=https%3A%2F%2Fv.example%2Fa%2Findex.m3u8&seg=1",
+        )!!
+        assertEquals("m3u8", m3u8.type)
+        assertEquals("https://v.example/a/index.m3u8", m3u8.url)
+
+        // key 要按二进制透传，不能被当成 m3u8 去改写（否则 AES key 会被文本处理搞坏）
+        assertEquals("key", ProxyLocal.parseQuery("do=key&url=https%3A%2F%2Fv.example%2Fk")!!.type)
+        assertEquals("media", ProxyLocal.parseQuery("do=ts&url=https%3A%2F%2Fv.example%2F1.ts")!!.type)
+        // 没有 url 依然视为非法
+        assertNull(ProxyLocal.parseQuery("do=m3u8&seg=1"))
+    }
+
+    @Test
+    fun parseQueryDoParamKeepsHeaders() {
+        val req = ProxyLocal.parseQuery(
+            "do=m3u8&url=https%3A%2F%2Fv.example%2Fm.m3u8&referer=https%3A%2F%2Fv.example%2F",
+        )!!
+        assertEquals("https://v.example/", req.headers["Referer"])
+    }
+
     // ---------- 地址构造 ----------
 
     @Test

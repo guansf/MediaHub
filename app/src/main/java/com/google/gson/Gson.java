@@ -31,20 +31,28 @@ public class Gson {
         if (cls == Double.class || cls == double.class) {
             return (T) Double.valueOf(v instanceof Number ? ((Number) v).doubleValue() : 0d);
         }
-        throw new JsonParseException("gson 垫片不支持 POJO 反序列化：" + cls.getName() +
-                "（请用 Map.class / List.class 或 JsonParser 手动取字段）");
+        // 走到这里就是 POJO：交给反射绑定器。
+        Object bound = PojoBinder.bindClass(v, cls);
+        if (bound != null) return (T) bound;
+        // 空输入/空响应：真实 gson 返回 null，调用方自己判空。
+        // 这里若抛异常，爬虫的 <clinit> 会直接失败，整个站点在该进程内永久不可用 ——
+        // 一个空响应不该有这种杀伤力。
+        if (v == null) return null;
+        throw new JsonParseException(
+                "gson 垫片无法构造该类型：" + cls.getName() + "（原始值 " + v.getClass().getSimpleName() + "）");
     }
 
     @SuppressWarnings("unchecked")
     public <T> T fromJson(String json, Type type) {
         if (type instanceof Class) return fromJson(json, (Class<T>) type);
+        Object v = GsonTree.parse(json);
         if (type instanceof ParameterizedType) {
             Type raw = ((ParameterizedType) type).getRawType();
-            Object v = GsonTree.parse(json);
             if (raw == Map.class) return (T) GsonTree.asMap(v);
             if (raw == List.class) return (T) GsonTree.asList(v);
         }
-        throw new JsonParseException("gson 垫片不支持该 Type：" + type);
+        // List<Bean> / Map<String, Bean> 这类带实参的类型
+        return (T) PojoBinder.bind(v, type);
     }
 
     public String toJson(Object src) {

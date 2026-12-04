@@ -50,12 +50,18 @@ class JarSpiderHost private constructor(
 
     override fun player(flag: String, url: String): String = abi.player(flag, url)
 
+    override fun supportsVideo(): Boolean = abi.supportsVideo()
+
     override fun close() {
         runCatching { (abi as? AutoCloseable)?.close() }
     }
 
     companion object {
         private const val TAG = "MediaHub"
+
+        /** 进程级只装一次。装两次会把上一个处理器链断掉，异常就丢了。 */
+        @Volatile
+        private var jarThreadGuardInstalled = false
 
         /** 宿主垫片提供的基类全限定名，用来在父类链上定位真正的 shim。 */
         private const val CATVOD_SPIDER_FQCN = "com.github.catvod.crawler.Spider"
@@ -87,8 +93,43 @@ class JarSpiderHost private constructor(
             vipFlags: List<String> = emptyList(),
         ): JarSpiderHost {
             require(className.isNotBlank()) { "jar 爬虫缺少类名" }
+            installJarThreadGuard(log)
             val (jarFile, loader) = install(context, bytes, jarName, log)
             return instantiate(context, loader, jarFile, className, log, vipFlags, candidateIndex = 0)
+        }
+
+        /**
+         * 挡住「外部 jar 的后台线程把宿主进程带走」。
+         *
+         * 真实案例：`csp_T4Guard`（光影┃不卡）播放时会在自己的 `Thread` 里调
+         * `DexNative.danmuStart()` —— 而它自己那份 DexNative 并没有这个方法（壳与 payload 的类
+         * 重名冲突），于是抛 `NoSuchMethodError`。异常发生在 jar 建的线程里，没有任何调用方接得住，
+         * Android 默认行为是杀掉整个进程：用户看到的是「点播放就闪退」，实际只是弹幕功能没实现。
+         *
+         * 所以这里只吞一类东西，别的照旧交给系统：
+         * - 必须是后台线程（main 上的异常一定保留，那是我们自己的 bug）
+         * - 必须是链接期错误（NoSuchMethodError / NoClassDefFoundError 等），业务异常不吞
+         * - 栈里必须有 jar 的类（com.github.catvod.*），屏蔽范围只限外部代码
+         *
+         * 满足条件的记一条日志后丢弃：弹幕没了，但片能播。不满足的走原处理器，保持崩溃可见。
+         */
+        private fun installJarThreadGuard(log: (String) -> Unit) {
+            if (jarThreadGuardInstalled) return
+            jarThreadGuardInstalled = true
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                val isMain = thread.name == "main" || android.os.Looper.getMainLooper().thread === thread
+                val linkage = error is LinkageError
+                val fromJar = error.stackTrace.any { it.className.startsWith("com.github.catvod.") }
+                if (!isMain && linkage && fromJar) {
+                    log(
+                        "jar thread crashed (ignored): ${error.javaClass.simpleName} ${error.message} " +
+                            "thread=${thread.name}",
+                    )
+                } else {
+                    previous?.uncaughtException(thread, error)
+                }
+            }
         }
 
         /**
@@ -303,6 +344,243 @@ class JarSpiderHost private constructor(
             }.onFailure { log("native extract failed: ${it.message}") }
         }
 
+        /** 加壳 jar 的初始化入口类。有它才说明这个 jar 走的是「壳 + 加密 dex」那套。 */
+        private const val GUARD_INIT_FQCN = "com.github.catvod.spider.Init"
+
+        /**
+         * 给加壳 jar 补上它要求的初始化步骤，并直接取出真实的爬虫实例。
+         *
+         * 为什么必须补：这类 jar 的 classes.dex 只是壳 —— 几十个 `csp_*` 站点的真实代码
+         * 加密在 jar 的 assets 里那个 guard 文件中。壳里的 `XxxGuard` 构造器只做一件事：
+         * `this.delegate = Init.getSpider(getClass().getName())`，而 `Init.getSpider` 取的是
+         * `Init.loader()` —— 那个 DexClassLoader 由 native 方法 `DexNative.getLoader(context)`
+         * 解密出来后才有值。不先调 `Init.init(context)`，`loader()` 就是 null。
+         *
+         * 顺序也不能反：`DexNative.<clinit>` 里要用 `Init.context()` 取 cacheDir，
+         * 而那个字段正是 `Init.init` 第一件事赋的值。
+         *
+         * 为什么直接拿实例、不走 `newInstance()`：真实类在壳解出来的**另一个** DexClassLoader 里，
+         * 壳 loader 的 `loadClass("…DouDouGuard")` 只能看到那个没接委托的壳类（实测直接
+         * ClassNotFoundException）。catvod 生态的入口就是 `Init.getSpider(全限类名)`。
+         *
+         * 所有解压/解密/load 都由 jar 自己做（从自己的 assets 读 .so、自己 System.load），
+         * 宿主只负责给一个 Application。失败一律返回 null，退回普通加载路径，不影响宿主。
+         */
+        private fun guardSpider(
+            context: Context,
+            loader: DexClassLoader,
+            jarFile: File,
+            className: String,
+            log: (String) -> Unit,
+        ): CatVodSpider? {
+            val initCls = try {
+                loader.loadClass(GUARD_INIT_FQCN)
+            } catch (e: Throwable) {
+                // 绝大多数 jar 没这个类，属于正常情况，不打日志免得正常流程也变吵
+                return null
+            }
+            if (!guardInitOnce(context, initCls, jarFile, log)) return null
+
+            // 壳解出真 dex 后建的那个 loader，parent 链上看不到宿主垫片
+            // （实测 getSpider 抛 "Failed resolution of ...crawler/Spider"）。
+            // 先把它挂到我们的 loader 下面：我们这条链终点是 PathClassLoader，垫片一定可见。
+            val realLoader = runCatching {
+                initCls.getMethod("loader").invoke(null)
+            }.getOrNull()
+            if (realLoader is ClassLoader) reparent(realLoader, loader, log)
+
+            // 配置里可能给全限名、也可能给简单名，两种都试（壳内部用的是 getClass().getName()）
+            val names = listOf(
+                className,
+                "com.github.catvod.spider." + className.substringAfterLast('.'),
+            ).distinct()
+            for (name in names) {
+                val spider = try {
+                    initCls.getMethod("getSpider", String::class.java).invoke(null, name)
+                } catch (e: java.lang.reflect.InvocationTargetException) {
+                    val cause = e.cause ?: e
+                    log("guard getSpider($name) failed: ${cause.javaClass.simpleName} ${cause.message}")
+                    null
+                } catch (e: Throwable) {
+                    log("guard getSpider($name) failed: ${e.javaClass.simpleName} ${e.message}")
+                    null
+                } as? CatVodSpider
+                if (spider != null) {
+                    log(
+                        "guard spider: $name -> ${spider.javaClass.name} " +
+                            "loader=${spider.javaClass.classLoader?.javaClass?.simpleName}",
+                    )
+                    return spider
+                }
+            }
+
+            // 壳自己的 loader 解析不到宿主垫片（实测：Failed resolution of ...crawler/Spider），
+            // 那就把它解出来的 dex 路径摸出来，挂到我们自己的 loader 下面 —— 我们的 parent 是
+            // jar loader，链路终点是 PathClassLoader，垫片一定可见。
+            return bridgedGuardSpider(context, initCls, loader, jarFile, names, log)
+        }
+
+        /**
+         * 把壳 loader 的 parent 换成我们的 loader。
+         *
+         * 壳的 native 侧用了一个 parent 隔离得很干净的 DexClassLoader —— 干净到连
+         * `com.github.catvod.crawler.Spider`（宿主垫片）都解析不到，于是真实类一加载
+         * 就 NoClassDefFoundError。Android 的 `ClassLoader.parent` 只是个普通字段，
+         * 反射改掉即可；改完这条链是 壳loader -> jarLoader -> PathClassLoader，垫片可见。
+         */
+        private fun reparent(loader: ClassLoader, newParent: ClassLoader, log: (String) -> Unit) {
+            val old = runCatching { loader.parent }.getOrNull()
+            if (old === newParent) return
+            runCatching {
+                val f = ClassLoader::class.java.getDeclaredField("parent")
+                f.isAccessible = true
+                f.set(loader, newParent)
+            }.onFailure {
+                log("guard reparent failed: ${it.javaClass.simpleName} ${it.message}")
+                return
+            }
+            val now = runCatching { loader.parent }.getOrNull()
+            log(
+                "guard reparent: ${old?.javaClass?.simpleName ?: "null"} -> " +
+                    "${now?.javaClass?.simpleName ?: "null"} (${if (now === newParent) "ok" else "未生效"})",
+            )
+        }
+
+        /**
+         * 用宿主自建的 loader 桥接壳解出的 dex。
+         *
+         * 为什么需要：`DexNative.getLoader` 建的那个 DexClassLoader 只认自己的 dex，
+         * 解析真实类的父类 `com.github.catvod.crawler.Spider`（宿主垫片）时直接
+         * NoClassDefFoundError。我们无法改 native 的 parent，但可以从它身上把
+         * dex 路径反射出来，用「自己的 parent + 它的 dex」重建一个。
+         */
+        private fun bridgedGuardSpider(
+            context: Context,
+            initCls: Class<*>,
+            jarLoader: DexClassLoader,
+            jarFile: File,
+            names: List<String>,
+            log: (String) -> Unit,
+        ): CatVodSpider? {
+            val realLoader = runCatching {
+                initCls.getMethod("loader").invoke(null)
+            }.getOrNull() ?: return null
+            val dexPaths = dexPathsOf(realLoader)
+            log("guard bridge: parent=${realLoader.javaClass.simpleName} dex=${dexPaths.size} -> ${dexPaths.joinToString { File(it).name }}")
+            if (dexPaths.isEmpty()) return null
+
+            val optDir = File(context.codeCacheDir, "guard-opt/${jarFile.name}").apply { mkdirs() }
+            val bridge = try {
+                DexClassLoader(
+                    dexPaths.joinToString(File.pathSeparator),
+                    optDir.absolutePath,
+                    null,
+                    // 关键：parent 用 jar loader，而不是壳那个 parent 链断掉的 loader
+                    jarLoader,
+                )
+            } catch (e: Throwable) {
+                log("guard bridge failed: ${e.javaClass.simpleName} ${e.message}")
+                return null
+            }
+
+            for (name in names) {
+                val cls = try {
+                    bridge.loadClass(name)
+                } catch (e: Throwable) {
+                    log("guard bridge loadClass($name): ${e.javaClass.simpleName} ${e.message}")
+                    continue
+                }
+                val inst = try {
+                    cls.getDeclaredConstructor().newInstance()
+                } catch (e: java.lang.reflect.InvocationTargetException) {
+                    val cause = e.cause ?: e
+                    log("guard bridge newInstance($name): ${cause.javaClass.simpleName} ${cause.message}")
+                    continue
+                } catch (e: Throwable) {
+                    log("guard bridge newInstance($name): ${e.javaClass.simpleName} ${e.message}")
+                    continue
+                } as? CatVodSpider
+                if (inst != null) {
+                    log("guard bridge ok: $name -> ${inst.javaClass.name}")
+                    return inst
+                }
+            }
+            return null
+        }
+
+        /** 从一个 BaseDexClassLoader 身上反射出它实际加载的 dex 文件路径。 */
+        private fun dexPathsOf(loader: Any): List<String> {
+            val out = ArrayList<String>()
+            val pathList = runCatching {
+                val f = Class.forName("dalvik.system.BaseDexClassLoader")
+                    .getDeclaredField("pathList")
+                f.isAccessible = true
+                f.get(loader)
+            }.getOrNull() ?: return out
+            val elements = runCatching {
+                val f = pathList.javaClass.getDeclaredField("dexElements")
+                f.isAccessible = true
+                f.get(pathList) as Array<*>
+            }.getOrNull() ?: return out
+            for (element in elements) {
+                if (element == null) continue
+                // API 26+ 的 Element 有 path(File)；更老的只有 dexFile
+                val path = runCatching {
+                    val f = element.javaClass.getDeclaredField("path")
+                    f.isAccessible = true
+                    f.get(element)
+                }.getOrNull()
+                if (path is File) {
+                    out += path.absolutePath
+                    continue
+                }
+                val dexFile = runCatching {
+                    val f = element.javaClass.getDeclaredField("dexFile")
+                    f.isAccessible = true
+                    f.get(element)
+                }.getOrNull()
+                if (dexFile is dalvik.system.DexFile) out += dexFile.name
+            }
+            return out
+        }
+
+        /**
+         * 初始化壳。
+         *
+         * 不做「已初始化就跳过」的去重：实测同一进程内第二次装配时，
+         * `DexNative.getSpider` 会抛 UnsatisfiedLinkError（native 方法找不到实现），
+         * 而重新走一遍 init 就恢复正常。壳的 init 只有几十毫秒，重复调用远比
+         * 「第二次装配莫名失败、只能杀进程」可接受。
+         */
+        private fun guardInitOnce(
+            context: Context,
+            initCls: Class<*>,
+            jarFile: File,
+            log: (String) -> Unit,
+        ): Boolean {
+            // 壳里强转 (Application)，传 Activity 会 ClassCastException
+            val app = context.applicationContext
+            try {
+                initCls.getMethod("init", Context::class.java).invoke(null, app)
+                val realLoader = runCatching {
+                    initCls.getMethod("loader").invoke(null)
+                }.getOrNull()
+                if (realLoader == null) {
+                    log("guard init returned no loader (${jarFile.name})：壳没有解出真 dex")
+                    return false
+                }
+                log("guard init ok: ${jarFile.name} loader=${realLoader.javaClass.simpleName}")
+                return true
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                val cause = e.cause ?: e
+                log("guard init failed: ${cause.javaClass.simpleName} ${cause.message}（${jarFile.name}）")
+                return false
+            } catch (e: Throwable) {
+                log("guard init failed: ${e.javaClass.simpleName} ${e.message}（${jarFile.name}）")
+                return false
+            }
+        }
+
         private fun instantiate(
             context: Context,
             loader: DexClassLoader,
@@ -312,6 +590,21 @@ class JarSpiderHost private constructor(
             vipFlags: List<String>,
             candidateIndex: Int,
         ): JarSpiderHost {
+            // 加壳 jar：真实类在壳解出来的另一个 loader 里，只能走 Init.getSpider 取。
+            // 拿不到就退回普通加载（非加壳 jar 会走到这里，行为不变）。
+            val guarded = guardSpider(context, loader, jarFile, className, log)
+            if (guarded != null) {
+                requireHostShim(guarded.javaClass, log)
+                val adapter = CatVodSpiderAdapter(
+                    spider = guarded,
+                    context = context,
+                    vipFlags = vipFlags,
+                    log = log,
+                )
+                log("jar spider instantiated (guarded catvod): ${guarded.javaClass.name}")
+                return JarSpiderHost(adapter, jarFile, className, catVod = true, candidateIndex = candidateIndex)
+            }
+
             val cls = try {
                 loader.loadClass(className)
             } catch (e: Throwable) {

@@ -7,6 +7,9 @@ import com.example.mediahub.core.vod.VodCategory
 import com.example.mediahub.core.vod.VodDetail
 import com.example.mediahub.core.vod.VodPage
 
+/** TVBox 生态里「只能靠搜索定位」的伪 id 前缀，格式 `msearch:###名称###海报`。 */
+private const val MSEARCH_PREFIX = "msearch:"
+
 /**
  * 动态爬虫的 Spider 实现：把 ABI 的 JSON 返回转成领域模型，并兜住脚本的各种失败。
  *
@@ -36,6 +39,15 @@ class DynamicSpider(
             list.map { VodCategory.ofName(it.category) }.filter { it.name.isNotBlank() }.distinct()
         }
         log("dynamic home: ${list.size} items, categories=${cachedCategories.map { it.name }}")
+        // 首页推荐位为空时落到第一个分类。
+        // 典型场景是豆瓣榜单类站点（饭太硬的 DouDou）：它返回的 list 只有 vod_name / vod_pic /
+        // vod_remarks，**没有 vod_id** —— 这种条目点了也没有详情可查，被 toVods 过滤掉是对的。
+        // 但不该让用户一进点播页就看到「片单 0 条」，分类里明明有内容。
+        if (list.isEmpty() && cachedCategories.isNotEmpty()) {
+            val first = cachedCategories.first()
+            log("dynamic home empty, fallback to category=${first.name}")
+            return categoryContent(first.id)
+        }
         return list
     }
 
@@ -58,10 +70,35 @@ class DynamicSpider(
     }
 
     override fun detailContent(id: String): VodDetail? {
-        val json = call("detail") { abi.detail(id) } ?: return null
+        // TVBox 的「搜索式条目」约定：id 形如 `msearch:###名称###海报`。
+        // 这类条目来自站点自己的榜单/推荐，没有真实 vod_id —— 客户端必须先按名称搜一次，
+        // 拿到真实 id 再查详情。直接把伪 id 丢给 detailContent，站点不认，返回空串
+        // （实测一次网络请求都不会发），表现就是「点进去什么也没有」。
+        val realId = if (id.startsWith(MSEARCH_PREFIX)) resolveSearchId(id) ?: return null else id
+        val json = call("detail") { abi.detail(realId) } ?: return null
         val detail = SpiderJsonMapper.toDetail(json)
-        log("dynamic detail id=$id: lines=${detail?.lines?.size ?: 0}")
+        log("dynamic detail id=$realId: lines=${detail?.lines?.size ?: 0}")
         return detail
+    }
+
+    /** `msearch:###名称###海报` → 名称。格式不规范时退化成「去掉前缀整段当名称」。 */
+    private fun searchKeyOf(raw: String): String? {
+        val parts = raw.removePrefix(MSEARCH_PREFIX).split("###")
+        val name = if (parts.size >= 2) parts[1] else parts.firstOrNull()
+        return name?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    /** 按名称搜一次，取最像的那条的真实 id。 */
+    private fun resolveSearchId(raw: String): String? {
+        val key = searchKeyOf(raw) ?: return null
+        val json = call("search") { abi.search(key) } ?: return null
+        val hits = SpiderJsonMapper.toVods(json)
+        log("dynamic msearch key=$key hits=${hits.size}")
+        if (hits.isEmpty()) return null
+        // 优先同名：搜索结果里常混着同名不同季/不同版本，取第一条会张冠李戴
+        return (hits.firstOrNull { it.name == key }
+            ?: hits.firstOrNull { it.name.contains(key) || key.contains(it.name) }
+            ?: hits.first()).id
     }
 
     override fun searchContent(keyword: String): List<Vod> {

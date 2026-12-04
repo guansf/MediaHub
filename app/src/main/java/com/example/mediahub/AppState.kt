@@ -144,6 +144,7 @@ object AppState {
         ttlMs: Long = JarCachePolicy.DEFAULT_TTL_MS,
     ): AssembledSource {
         closeDynamic()
+        ensureLocalProxy(context)
         SpiderNetBridge.installAll(AndroidHttp)
         val log: (String) -> Unit = { msg -> android.util.Log.i("MediaHub", "[CHECK] $msg") }
         val key = CspResolver.keyOf(api)
@@ -440,22 +441,32 @@ object AppState {
         // 没有任何能直连的采集接口时，才轮到 csp：点播能力全在远端 spider jar 里（影视仓就是这套）。
         // 判据用 assembled.site == null 而不是「site 是 csp_」——pickSite 现在只认 http(s) 采集接口，
         // csp_ 永远不会被选成 site，按旧条件写会永远不触发。
-        val cspSite = state.config.sites.firstOrNull {
+        val cspSites = state.config.sites.filter {
             it.api.startsWith(CspResolver.PREFIX, ignoreCase = true)
         }
-        val autoSpider = if (
-            context != null && cspSite != null && state.config.spider.isNotBlank() &&
+        val cspPick = if (
+            context != null && cspSites.isNotEmpty() && state.config.spider.isNotBlank() &&
             assembled.site == null
         ) {
-            autoLoadCsp(context, cspSite, state.config.spider)
+            autoLoadCsp(context, cspSites, state.config.spider)
         } else null
-        val effective = if (autoSpider != null) assembled.copy(spider = autoSpider, site = cspSite) else assembled
+        val autoSpider = cspPick?.first
+        val effective = if (cspPick != null) {
+            assembled.copy(spider = cspPick.first, site = cspPick.second)
+        } else {
+            assembled
+        }
         // 到这里还没有 site，说明配置里一个能直连的采集接口都没有（全是 csp_ 脚本爬虫
         // 或 JS 站点），csp 也没装配起来。此时不能把 JsonApiSpider 留下——它会拿
         // `csp_Xxx` 当域名去拼 URL，UI 报 `bad url: csp_Xxx?ac=videolist`，用户根本
         // 看不出是配置不支持。直接抛人话，让点播页红字说清原因并保留原源。
         if (effective.site == null) {
-            val why = SourceFactory.explainUnsupported(state.config)
+            val why = if (cspSites.isNotEmpty() && state.config.spider.isNotBlank()) {
+                "这份配置的 ${cspSites.size} 个爬虫站点都装不起来：jar 能下载但站点没有可播放的实现，" +
+                    "或者初始化就失败了。详细原因见日志里的 csp skip / csp auto failed。"
+            } else {
+                SourceFactory.explainUnsupported(state.config)
+            }
             android.util.Log.i("MediaHub", "[CHECK] real source unsupported: $why")
             throw IllegalStateException(why)
         }
@@ -521,31 +532,111 @@ object AppState {
     /**
      * 真实配置自动装配 csp 爬虫。
      *
-     * 只装第一个 csp 站点：jar 兼容性因站点而异，一次全装会把首屏拖到几十秒，
-     * 失败站点还会刷满日志。先拿一个站跑通，再扩到「站点可切换」。
+     * 不能只取配置里的第一个 csp 站：TVBox 订阅把这些站点按用途混在一起，排在前面的常见
+     * 「片单 / 直播 / 音乐」这类**纯列表**站（饭太硬第一个就是 `csp_DouDouGuard 片单`），
+     * 它们只实现首页和分类，条目 id 是 `msearch:###名称###海报`，详情和播放得靠搜索去别的站找 ——
+     * 挑中它，界面上片单有内容，点进去却永远是空的。
+     *
+     * 所以这里按「疑似影视站优先」的顺序试几个，用 [DynamicSpiderAbi.supportsVideo] 做结构自检
+     * （类上有没有覆写 detailContent / playerContent），第一个通过的才装。上限 [MAX_CSP_PROBE] 个，
+     * 避免配置里几十个站全试一遍把首屏拖成几十秒。
      */
     private fun autoLoadCsp(
         context: android.content.Context,
-        site: com.example.mediahub.core.config.Site,
+        sites: List<com.example.mediahub.core.config.Site>,
         spiderField: String,
-    ): DynamicSpider? {
+    ): Pair<DynamicSpider, com.example.mediahub.core.config.Site>? {
         val log: (String) -> Unit = { msg -> android.util.Log.i("MediaHub", "[CHECK] $msg") }
-        return try {
-            SpiderNetBridge.installAll(AndroidHttp)
-            val host = openCspHost(context, site.api, spiderField, JarCachePolicy.DEFAULT_TTL_MS, log)
-            host.init(site.ext)
-            log(
-                "csp auto ready: site=${site.name} api=${site.api} " +
-                    "class=${host.className} catVod=${host.catVod} candidateIndex=${host.candidateIndex}",
-            )
-            DynamicSpider(host, "CSP · ${site.name}", log).also { dynamicSpider = it }
-        } catch (e: Exception) {
-            // 装配失败不改变当前源：JsonApiSpider 用 csp_ 名字虽然拉不到片单，
-            // 但至少 UI 不崩、日志里有完整原因，用户可以换个配置再试。
-            log("csp auto failed: site=${site.name} api=${site.api} err=${e.javaClass.simpleName}: ${e.message}")
-            SpiderNetBridge.installAll(null)
-            null
+        val candidates = cspCandidates(sites)
+        if (candidates.isEmpty()) return null
+        ensureLocalProxy(context)
+        SpiderNetBridge.installAll(AndroidHttp)
+        var tried = 0
+        for (site in candidates) {
+            if (tried >= MAX_CSP_PROBE) {
+                log("csp probe stop: 已试 $tried 个站，剩下的留到手动切换")
+                break
+            }
+            tried++
+            val host = try {
+                openCspHost(context, site.api, spiderField, JarCachePolicy.DEFAULT_TTL_MS, log)
+            } catch (e: Exception) {
+                // 装配失败不改变当前源：日志里有完整原因，用户可以换个配置再试
+                log("csp auto failed: site=${site.name} api=${site.api} err=${e.javaClass.simpleName}: ${e.message}")
+                continue
+            }
+            // 结构自检放在 init 之前：既省掉一次联网初始化，也不会把纯列表站装上去
+            if (!host.supportsVideo()) {
+                log("csp skip: site=${site.name} class=${host.className} 无详情/播放实现（纯列表站）")
+                runCatching { host.close() }
+                continue
+            }
+            try {
+                host.init(site.ext)
+                val dynamic = DynamicSpider(host, "CSP · ${site.name}", log)
+                dynamicSpider = dynamic
+                log(
+                    "csp auto ready: site=${site.name} api=${site.api} " +
+                        "class=${host.className} catVod=${host.catVod} tried=$tried",
+                )
+                return dynamic to site
+            } catch (e: Exception) {
+                log("csp init failed: site=${site.name} err=${e.javaClass.simpleName}: ${e.message}")
+                runCatching { host.close() }
+            }
         }
+        SpiderNetBridge.installAll(null)
+        log("csp auto failed: ${candidates.size} 个候选站里没有可播放的（已试 $tried 个）")
+        return null
+    }
+
+    /**
+     * csp 站点的尝试顺序。
+     *
+     * 纯列表站（片单/直播/音乐/短视/看球…）排到最后：它们就算装配成功也点不开内容，
+     * 试一次就是白花几百毫秒。名字里带 4K/不卡/多线/秒播 这类字样的往前放，
+     * 这是 TVBox 圈里标注「能直连播放」的通用写法。
+     */
+    private fun cspCandidates(
+        sites: List<com.example.mediahub.core.config.Site>,
+    ): List<com.example.mediahub.core.config.Site> {
+        val skipHints = listOf(
+            "片单", "直播", "看球", "回放", "音乐", "短视", "小说", "教学",
+            "磁力", "推送", "MV", "演唱会", "课堂", "教育", "急救", "预告片", "盘搜", "搜搜", "云盘",
+        )
+        val likeHints = listOf("4K", "不卡", "多线", "秒播", "港剧", "外剧", "动漫", "热播", "荐片", "影")
+        return sites
+            .filter { it.api.startsWith(CspResolver.PREFIX, ignoreCase = true) }
+            .map { site ->
+                val name = site.name
+                val bad = skipHints.any { name.contains(it, ignoreCase = true) }
+                val score = if (bad) -100 else likeHints.count { name.contains(it, ignoreCase = true) }
+                site to score
+            }
+            // sortedByDescending 是稳定排序：同分的保持配置原顺序
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
+
+    /** 自动装配最多试几个 csp 站。 */
+    private const val MAX_CSP_PROBE = 8
+
+    /**
+     * 进程内唯一的本地反代服务。
+     *
+     * 为什么必须在 App 起来时就跑：spider jar 的 `playerContent` 会把播放地址改写成
+     * `http://127.0.0.1:<port>/proxy?do=m3u8&url=...`，端口取自宿主。宿主没起服务，
+     * jar 拿到的就是无效端口（实测 127.0.0.1:-1），播放器必然报错；
+     * 而且它还会自己往 9978 探一次，探不到就退回直链或干脆失败。
+     */
+    private var localProxy: LoopbackProbeServer? = null
+
+    /** 起本地反代（幂等）。App 启动和每次装配 csp 前都调一次，保证端口已注册。 */
+    fun ensureLocalProxy(context: android.content.Context) {
+        val server = localProxy ?: LoopbackProbeServer(context.applicationContext).also {
+            localProxy = it
+        }
+        server.start()
     }
 
     /** 最近一次真实源加载是否靠落盘缓存兜底（界面据此提示「离线」）。 */

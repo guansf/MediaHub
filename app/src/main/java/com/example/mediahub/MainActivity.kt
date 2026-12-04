@@ -79,6 +79,10 @@ class MainActivity : ComponentActivity() {
 
         AppState.init()
 
+        // 本地反代尽早起来：catvod 的 spider jar 会把播放地址改写成
+        // http://127.0.0.1:<port>/proxy?...，端口由宿主注入。服务没起，播不了。
+        AppState.ensureLocalProxy(this)
+
         // 点播真实源自动恢复：只存了地址，原文由 AppConfigCache 兜底。
         // 异步发起、不阻塞首页；点播页进第一屏片单前会 awaitRestore 等它。
         AppState.startRestore(this)

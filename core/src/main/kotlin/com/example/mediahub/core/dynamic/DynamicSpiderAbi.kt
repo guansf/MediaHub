@@ -29,4 +29,16 @@ interface DynamicSpiderAbi {
 
     /** 播放：`{"url":"...","parse":0,"headers":{"Referer":"..."}}` */
     fun player(flag: String, url: String): String
+
+    /**
+     * 这个爬虫是否具备完整点播链路（列表 → 详情 → 播放）。
+     *
+     * 存在的意义：TVBox 配置里混着「片单」「直播」「音乐」这类**纯列表**站点，它们只实现
+     * 首页/分类，条目 id 是 `msearch:###名称###海报`，详情和播放得靠搜索去别的站找。
+     * 宿主要挑一个能真正播的站来装配，就不能按「第一个 csp_」取 —— 那很可能正是片单站。
+     *
+     * 默认 true：普通 jar 和 JS 爬虫没有这种自查手段，按可用处理；
+     * catvod 适配器会用反射看类到底覆写了哪几个方法。
+     */
+    fun supportsVideo(): Boolean = true
 }

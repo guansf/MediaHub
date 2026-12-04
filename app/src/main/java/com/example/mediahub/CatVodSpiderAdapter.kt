@@ -4,6 +4,9 @@ import android.content.Context
 import com.example.mediahub.core.dynamic.DynamicSpiderAbi
 import com.github.catvod.crawler.Spider
 
+/** 宿主垫片基类的全限定名。方法声明在它上面，就说明站点没有覆写、只是继承了空实现。 */
+private const val SHIM_SPIDER_FQCN = "com.github.catvod.crawler.Spider"
+
 /**
  * catvod 契约 → 本工程 ABI 的适配器。
  *
@@ -33,14 +36,68 @@ class CatVodSpiderAdapter(
         log("catvod shim init: context=${context.javaClass.name} ext=${ext.take(80)}")
     }
 
+    /**
+     * 用反射判断这个站有没有实现详情和播放。
+     *
+     * 为什么不能靠「试一次」：没实现的站调用会立刻返回空串（基类默认实现），
+     * 和「网络慢」从调用侧看不出区别；而装配阶段又不能为 47 个站各发一次真请求。
+     * 类的覆写关系是静态的，看一眼就知道，代价为零。
+     */
+    override fun supportsVideo(): Boolean = overrides("detailContent") && overrides("playerContent")
+
+    /** 类（含继承链）上是否覆写了某个 catvod 方法，还是落回宿主垫片的空实现。 */
+    private fun overrides(name: String): Boolean = runCatching {
+        spider.javaClass.methods.any {
+            it.name == name && it.declaringClass.name != SHIM_SPIDER_FQCN
+        }
+    }.getOrDefault(false)
+
     override fun home(): String {
         val plain = call("homeContent(filter=false)") { spider.homeContent(false) }
-        if (plain.isNotBlank()) return plain
+        // 只记长度和「list 是否有内容」：分类能出、片单是 0 时，这两项就能区分
+        // 「站点只给了分类」和「解析失败」，不必把整段 JSON 打进日志。
+        log("catvod home: len=${plain.length} hasItems=${hasItems(plain)}")
+        // 有片单就直接用；只有分类（list 为空）说明推荐位在另一个入口
+        if (hasItems(plain)) return plain
 
-        val filtered = call("homeContent(filter=true)") { spider.homeContent(true) }
-        if (filtered.isNotBlank()) return filtered
+        val filtered = if (plain.isBlank()) {
+            call("homeContent(filter=true)") { spider.homeContent(true) }
+        } else {
+            plain
+        }
+        if (hasItems(filtered)) return filtered
 
-        return call("homeVideoContent()") { spider.homeVideoContent() }
+        // catvod 的真实行为：homeContent 给分类，homeVideoContent 给首页推荐。
+        // 我们要的是「一个能出片单的 JSON」，所以这里把推荐列表并进分类 JSON。
+        // 只合并不替换：丢了 class 就没有分类标签可点了。
+        val extra = call("homeVideoContent()") { spider.homeVideoContent() }
+        return mergeHome(filtered, extra)
+    }
+
+    /** JSON 里的 list 是否有内容。解析失败一律当「没有」，交给下一个入口。 */
+    private fun hasItems(json: String): Boolean {
+        if (json.isBlank()) return false
+        return try {
+            val list = org.json.JSONObject(json).optJSONArray("list")
+            list != null && list.length() > 0
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    private fun mergeHome(base: String, extra: String): String {
+        if (base.isBlank()) return extra
+        if (extra.isBlank()) return base
+        return try {
+            val root = org.json.JSONObject(base)
+            val list = org.json.JSONObject(extra).optJSONArray("list") ?: return base
+            if (list.length() == 0) return base
+            root.put("list", list)
+            log("catvod home merged: ${list.length()} items from homeVideoContent")
+            root.toString()
+        } catch (t: Throwable) {
+            base
+        }
     }
 
     override fun category(tid: String, page: Int): String =

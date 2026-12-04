@@ -36,7 +36,15 @@ object ProxyLocal {
         val headers: Map<String, String>,
     )
 
-    /** 从 `/proxy?...` 的 query 串解析请求。非 go=live 或缺少 type/url 时返回 null。 */
+    /**
+     * 从 `/proxy?...` 的 query 串解析请求，支持两种写法：
+     *
+     * - 本工程自用：`?go=live&type=m3u8|media|key&url=...`（参数名带语义，便于排查）
+     * - catvod/TVBox 生态：`?do=m3u8|media|key&url=...&seg=1`（jar 里写死的就是这个）
+     *
+     * 必须两种都认：spider jar 的 `playerContent` 返回的地址是它自己拼的，格式改不了；
+     * 而直播/分享页解析那几条链路用的是第一种。解析不出 type 或 url 时返回 null。
+     */
     @JvmStatic
     fun parseQuery(query: String): Request? {
         if (query.isBlank()) return null
@@ -48,12 +56,28 @@ object ProxyLocal {
             val value = decode(if (eq < 0) "" else part.substring(eq + 1))
             params[key] = value
         }
+        // catvod 用 do 表示「要什么」：m3u8 需要改写字幕/分片，key 与 media(ts) 一律二进制透传
+        val catvodDo = params["do"]?.takeIf { it.isNotBlank() }
+        if (catvodDo != null) {
+            val type = when (catvodDo.lowercase()) {
+                "m3u8" -> "m3u8"
+                "key" -> "key"
+                else -> "media"
+            }
+            val url = params["url"]?.takeIf { it.isNotBlank() } ?: return null
+            return Request(type = type, url = url, headers = headersOf(params))
+        }
         if (!params["go"].equals("live", ignoreCase = true)) return null
         val type = params["type"]?.takeIf { it.isNotBlank() } ?: return null
         val url = params["url"]?.takeIf { it.isNotBlank() } ?: return null
+        return Request(type = type, url = url, headers = headersOf(params))
+    }
 
-        // query 里既认 TVBox 的短名（ua/referer），也认标准 header 名。
-        // 标准名后写，可覆盖短名（大小写不敏感）。
+    /**
+     * query 里既认 TVBox 的短名（ua/referer），也认标准 header 名。
+     * 标准名后写，可覆盖短名（大小写不敏感）。
+     */
+    private fun headersOf(params: Map<String, String>): Map<String, String> {
         val short = linkedMapOf(
             "ua" to "User-Agent",
             "referer" to "Referer",
@@ -71,7 +95,7 @@ object ProxyLocal {
             params.entries.firstOrNull { it.key.equals(header, ignoreCase = true) }
                 ?.value?.takeIf { it.isNotBlank() }?.let { headers[header] = it }
         }
-        return Request(type = type, url = url, headers = headers)
+        return headers
     }
 
     /** 构造反代地址。base 是 `http://127.0.0.1:<port>/proxy`，末尾的 ?/& 会被规整掉。 */

@@ -186,6 +186,13 @@ object SourceFactory {
     }
 
     /** 供 UI 展示：当前源是真实站还是演示站。 */
-    fun isReal(source: AssembledSource): Boolean =
-        source.spider is JsonApiSpider || source.spider is MultiSiteSpider
+    /**
+     * 供 UI 展示：当前源是真实站还是演示站。
+     *
+     * 判据是「不是 MockSpider」，而不是「是某几种已知的真实爬虫」：真实爬虫
+     * 有三种形态（JSON 采集接口、多站采集、动态 jar/csp），以后还会有第四种。
+     * 挨个 `is` 判断的结果就是漏一种 —— csp 装配成功后标题还写着「演示源」，
+     * 片单却已经在正常出，用户看到的是自相矛盾的界面。
+     */
+    fun isReal(source: AssembledSource): Boolean = source.spider !is MockSpider
 }
