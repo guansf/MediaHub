@@ -75,6 +75,8 @@ data class VodPage(
     val page: Int = 1,
     val pageCount: Int = 0,
     val total: Int = 0,
+    /** 站点自报的每页条数（响应里的 `limit`）；0 表示没说，退回默认 20 推断。 */
+    val pageSize: Int = 0,
 ) {
     /** 可信的总页数；0 表示站点没说或说的是哨兵值。 */
     val knownPageCount: Int get() = saneCount(pageCount)
@@ -83,7 +85,14 @@ data class VodPage(
     val knownTotal: Int get() = saneCount(total)
 
     val hasMore: Boolean
-        get() = if (knownPageCount > 0) page < knownPageCount else items.size >= ASSUMED_PAGE_SIZE
+        get() {
+            if (knownPageCount > 0) return page < knownPageCount
+            // 页大小只在「比默认 20 更小」时采信站点自报的 limit：
+            // 光影站声明 limit=90，实际一页只给 20 条 —— 按 90 判断会认定「没装满 = 到底」，
+            // 把真实存在的第 2 页漏掉。而声明 10 条的站是真的一页 10 条，用默认 20 会误判到底。
+            val size = if (pageSize in 1..ASSUMED_PAGE_SIZE) pageSize else ASSUMED_PAGE_SIZE
+            return items.size >= size
+        }
 
     companion object {
         /** 采集站默认 limit=20；站点不报 pagecount 时用它判断「这页是不是装满」。 */

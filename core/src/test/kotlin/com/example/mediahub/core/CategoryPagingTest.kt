@@ -211,4 +211,44 @@ class CategoryPagingTest {
         assertEquals(0, page.knownTotal)
         assertTrue(page.hasMore)
     }
+
+    // ── 每页条数：站点自报的 limit 只在比默认值更小时才采信 ──
+    // 光影站声明 limit=90，实际一页只给 20 条；信 90 会把「20 条不满 90」当成到底，
+    // 从而漏掉真实存在的第 2 页。
+
+    @Test
+    fun `谎报大 limit 时不采信`() {
+        val full = VodPage(List(20) { com.example.mediahub.core.model.Vod("$it", "n$it", "c") }, 1, pageSize = 90)
+        assertTrue(full.hasMore, "20 条已装满默认页，不能因为站点说 90 条就判定到底")
+
+        val short = VodPage(List(19) { com.example.mediahub.core.model.Vod("$it", "n$it", "c") }, 1, pageSize = 90)
+        assertFalse(short.hasMore, "不满 20 条说明这页就是最后一点")
+    }
+
+    @Test
+    fun `声明小 limit 的站点按它的页大小判断`() {
+        val ten = VodPage(List(10) { com.example.mediahub.core.model.Vod("$it", "n$it", "c") }, 1, pageSize = 10)
+        assertTrue(ten.hasMore, "一页 10 条的站，正好 10 条说明还有下一页")
+
+        val nine = VodPage(List(9) { com.example.mediahub.core.model.Vod("$it", "n$it", "c") }, 1, pageSize = 10)
+        assertFalse(nine.hasMore, "9 条不满 10 条一页，到底了")
+    }
+
+    @Test
+    fun `limit 离谱时退回默认 20`() {
+        val page = VodPage(List(30) { com.example.mediahub.core.model.Vod("$it", "n$it", "c") }, 1, pageSize = 999_999)
+
+        assertTrue(page.hasMore, "30 条 ≥ 默认 20，按默认判断仍有下一页")
+    }
+
+    @Test
+    fun `解析层把响应里的 limit 带进 pageSize`() {
+        val http = PagedHttp {
+            """{"page":"1","limit":90,"list":[{"vod_id":1,"vod_name":"片1"}]}"""
+        }
+        val page = JsonApiSpider(api, http).categoryPage(VodCategory("21", "动作片"), 1)
+
+        assertEquals(90, page.pageSize, "原始值照实带上来，信不信由 hasMore 决定")
+        assertFalse(page.hasMore, "1 条远不满一页")
+    }
 }

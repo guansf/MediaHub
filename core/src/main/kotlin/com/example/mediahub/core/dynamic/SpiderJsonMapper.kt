@@ -34,14 +34,25 @@ object SpiderJsonMapper {
                 is String -> item.takeIf { it.isNotBlank() }?.let(VodCategory::ofName)
                 is Map<*, *> -> {
                     val obj = Json.asObject(item)
-                    val name = Json.str(obj["type_name"]).ifEmpty { Json.str(obj["type_id"]) }
+                    // type_id 的 JSON 类型全看站点心情：加引号是字符串，不加就是数字。
+                    // 只认字符串会让数字 id 退化成 type_name，于是分类请求带着中文 tid 出去，
+                    // 站点查不到东西 —— 表现就是「分类点进去全空，首页片单却正常」。
+                    val rawId = textOf(obj["type_id"])
+                    val name = Json.str(obj["type_name"]).ifEmpty { rawId }
                     if (name.isBlank()) return@mapNotNull null
-                    val id = Json.str(obj["type_id"]).ifEmpty { name }
-                    VodCategory(id, name)
+                    VodCategory(rawId.ifEmpty { name }, name)
                 }
                 else -> null
             }
         }.distinctBy { it.id }
+    }
+
+    /** 字符串、数字、布尔都取成文本；其余（对象、数组、null）为空。 */
+    private fun textOf(value: Any?): String = when (value) {
+        is String -> value.trim()
+        is Number -> value.toLong().toString()
+        is Boolean -> value.toString()
+        else -> ""
     }
 
     /**
@@ -58,6 +69,8 @@ object SpiderJsonMapper {
             page = page,
             pageCount = Json.int(obj["pagecount"]),
             total = Json.int(obj["total"]),
+            // limit 是站点自己声明的页大小（见过 90 的），拿它判断「这页有没有装满」比默认 20 准
+            pageSize = Json.int(obj["limit"]),
         )
     }
 

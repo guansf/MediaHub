@@ -103,6 +103,10 @@ class CatVodSpiderAdapter(
     override fun category(tid: String, page: Int): String =
         call("categoryContent(tid=$tid,pg=$page)") {
             spider.categoryContent(tid, page.toString(), false, HashMap())
+        }.also { body ->
+            // 空分类页的响应很短，几乎就是站点自报的元信息；打印全文才能看出
+            // 它到底是「不认这个 tid」还是「这一页确实没内容」
+            if (body.length <= 400) log("catvod categoryContent body=$body")
         }
 
     override fun detail(id: String): String =

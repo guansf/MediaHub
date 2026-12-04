@@ -109,6 +109,7 @@ class JsonApiSpider(
             page = page,
             pageCount = Json.int(root["pagecount"]),
             total = Json.int(root["total"]),
+            pageSize = Json.int(root["limit"]),
         )
     }
 

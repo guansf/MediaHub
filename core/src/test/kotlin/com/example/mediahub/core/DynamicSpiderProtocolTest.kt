@@ -58,6 +58,27 @@ class DynamicSpiderProtocolTest {
     }
 
     @Test
+    fun keepsNumericTypeIdAsCategoryId() {
+        // 站点把 type_id 写成裸数字时，id 必须还是它自己的数字——
+        // 退化成 type_name 会让 categoryContent(tid=动作片) 查不到东西，分类页整片空
+        val json = """{"class":[{"type_id":1,"type_name":"动作片"},{"type_id":2,"type_name":"喜剧片"}]}"""
+        assertEquals(
+            listOf(VodCategory("1", "动作片"), VodCategory("2", "喜剧片")),
+            SpiderJsonMapper.toCategories(json),
+        )
+    }
+
+    @Test
+    fun numericTypeIdWinsOverName() {
+        // 缺 type_name 时才拿 id 顶名字，反过来不能用名字覆盖 id
+        val json = """{"class":[{"type_id":7},{"type_id":"8","type_name":"纪录片"}]}"""
+        assertEquals(
+            listOf(VodCategory("7", "7"), VodCategory("8", "纪录片")),
+            SpiderJsonMapper.toCategories(json),
+        )
+    }
+
+    @Test
     fun mapsDetailIntoLinesAndEpisodes() {
         val json = """
             {"list":[{"vod_id":1,"vod_name":"四季","type_name":"电视剧",

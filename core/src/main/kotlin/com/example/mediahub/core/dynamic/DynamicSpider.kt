@@ -39,6 +39,21 @@ class DynamicSpider(
             list.map { VodCategory.ofName(it.category) }.filter { it.name.isNotBlank() }.distinct()
         }
         log("dynamic home: ${list.size} items, categories=${cachedCategories.map { it.name }}")
+        // 分类 id 从哪来的，决定 categoryContent(tid) 能不能查到东西：
+        // 站点自报 class 时 id 是它自己的 type_id；没有 class 就只好拿片单的分类名当 id，
+        // 而多数站点的 categoryContent 并不认中文名 —— 点进去必然空。
+        log(
+            if (declared.isEmpty()) {
+                "dynamic home: no class field, category ids are list names -> ${cachedCategories.map { it.id }}"
+            } else {
+                "dynamic home: declared class ids=${cachedCategories.map { "${it.id}|${it.name}" }}"
+            },
+        )
+        // 分类 id 的类型（数字还是中文）是排查「分类全空」的关键，留一小段原文备查
+        val classAt = json.indexOf("\"class\"")
+        if (classAt >= 0) {
+            log("dynamic home class raw=" + json.substring(classAt, minOf(json.length, classAt + 240)))
+        }
         // 首页推荐位为空时落到第一个分类。
         // 典型场景是豆瓣榜单类站点（饭太硬的 DouDou）：它返回的 list 只有 vod_name / vod_pic /
         // vod_remarks，**没有 vod_id** —— 这种条目点了也没有详情可查，被 toVods 过滤掉是对的。
