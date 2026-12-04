@@ -65,6 +65,10 @@ data class VodCategory(
  *
  * [pageCount] 为 0 表示站点没自报总页数，此时只能按「本页是否装满」推断还有没有下一页；
  * 猜错的代价只是多点一次「加载更多」拿到空页，比永远不显示这个按钮要好。
+ *
+ * 展示请用 [knownPageCount] / [knownTotal]，别直接读 [pageCount] / [total]：
+ * 真实站点会把 `2147483647`（Int.MAX_VALUE）当「无限 / 未知」的哨兵值塞进 pagecount，
+ * 原样显示就成了「第 2/2147483647 页」。
  */
 data class VodPage(
     val items: List<Vod>,
@@ -72,8 +76,14 @@ data class VodPage(
     val pageCount: Int = 0,
     val total: Int = 0,
 ) {
+    /** 可信的总页数；0 表示站点没说或说的是哨兵值。 */
+    val knownPageCount: Int get() = saneCount(pageCount)
+
+    /** 可信的总条数；0 表示站点没说或说的是哨兵值。 */
+    val knownTotal: Int get() = saneCount(total)
+
     val hasMore: Boolean
-        get() = if (pageCount > 0) page < pageCount else items.size >= ASSUMED_PAGE_SIZE
+        get() = if (knownPageCount > 0) page < knownPageCount else items.size >= ASSUMED_PAGE_SIZE
 
     companion object {
         /** 采集站默认 limit=20；站点不报 pagecount 时用它判断「这页是不是装满」。 */
@@ -82,3 +92,14 @@ data class VodPage(
         fun empty(page: Int = 1): VodPage = VodPage(emptyList(), page)
     }
 }
+
+/**
+ * 把站点自报的页数 / 条数收成一个「可以显示」的数字。
+ *
+ * 上限取 10 万：20 条一页算下来是 200 万条，单个分类不可能有这么多。
+ * 落在这个量级的实际值基本是 `2147483647`（Int.MAX_VALUE，PHP 侧占位或被截断的结果）、
+ * `999999` 这类哨兵值 —— 显示出来只会让人以为站点坏了。
+ * 归 0 之后 UI 退回「按本页是否装满推断」，功能不受影响，只是不再报总数。
+ */
+private fun saneCount(value: Int): Int =
+    if (value in 1 until 100_000) value else 0

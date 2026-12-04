@@ -164,4 +164,51 @@ class CategoryPagingTest {
         val second = spider.categoryPage(VodCategory.ofName("电影"), 2)
         assertEquals(0, second.items.size, "越界页返回空列表而不是异常")
     }
+
+    // ── 站点把 2147483647 当「未知」的哨兵值 ──
+    // 真机饭太硬（光影站）的分类页就报这个数，界面成了「第 2/2147483647 页」「加载更多（第 3/2147483647 页）」。
+    // 这不是站坏了，是 pagecount 字段被拿去当「无限」占位。
+
+    @Test
+    fun `pagecount 是 Int 最大值时当作未知`() {
+        val page = VodPage(
+            items = List(20) { com.example.mediahub.core.model.Vod("$it", "n$it", "c") },
+            page = 1,
+            pageCount = Int.MAX_VALUE,
+            total = Int.MAX_VALUE,
+        )
+
+        assertEquals(0, page.knownPageCount, "2147483647 不能当真实页数显示")
+        assertEquals(0, page.knownTotal, "total 同样是哨兵值")
+        assertEquals(Int.MAX_VALUE, page.pageCount, "原始值保留给日志，排查时还能看见站点报了什么")
+        assertTrue(page.hasMore, "满页仍要能继续翻：退回按装满推断")
+    }
+
+    @Test
+    fun `哨兵 pagecount 下空页不再提示加载更多`() {
+        // 真机上第 2 页返回 0 条，但原逻辑按 2 < 2147483647 认为还有第 3 页
+        val page = VodPage(emptyList(), page = 2, pageCount = Int.MAX_VALUE, total = Int.MAX_VALUE)
+
+        assertFalse(page.hasMore, "空页就是到底了，不能再摆一个加载更多")
+    }
+
+    @Test
+    fun `正常页数照常显示`() {
+        val page = VodPage(emptyList(), page = 2, pageCount = 998, total = 19954)
+
+        assertEquals(998, page.knownPageCount)
+        assertEquals(19954, page.knownTotal)
+        assertTrue(page.hasMore)
+    }
+
+    @Test
+    fun `站点返回 Int 最大值时整条链路都不显示天文数字`() {
+        val http = PagedHttp { pageJson(20, page = 1, pageCount = Int.MAX_VALUE, total = Int.MAX_VALUE) }
+        val page = JsonApiSpider(api, http).categoryPage(VodCategory("6", "动作片"), 1)
+
+        assertEquals(Int.MAX_VALUE, page.pageCount, "解析层不改原始值，只由展示层收口")
+        assertEquals(0, page.knownPageCount)
+        assertEquals(0, page.knownTotal)
+        assertTrue(page.hasMore)
+    }
 }

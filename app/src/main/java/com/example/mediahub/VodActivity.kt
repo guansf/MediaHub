@@ -1110,13 +1110,19 @@ fun VodScreen(
             val result = onCategoryPage(cat, page)
             pageItems = if (page <= 1) result.items else pageItems + result.items
             pageNo = result.page
-            pageCount = result.pageCount
-            pageTotal = result.total
+            // 用 known* 而不是原始字段：站点爱把 2147483647（Int.MAX_VALUE）当「未知」塞进来，
+            // 原样显示就是「第 2/2147483647 页」，看着像站坏了。
+            pageCount = result.knownPageCount
+            pageTotal = result.knownTotal
             hasMore = result.hasMore
             pageError = ""
             status = buildString {
                 append("分类「${cat.name}」第 ${result.page} 页：${result.items.size} 条")
-                if (result.pageCount > 0) append("（共 ${result.pageCount} 页 / ${result.total} 条）")
+                when {
+                    pageCount > 0 && pageTotal > 0 -> append("（共 $pageCount 页 / $pageTotal 条）")
+                    pageCount > 0 -> append("（共 $pageCount 页）")
+                    pageTotal > 0 -> append("（共 $pageTotal 条）")
+                }
                 if (page > 1 && result.items.isEmpty()) append(" · 没有更多了")
             }
         } catch (e: Exception) {
@@ -1544,7 +1550,10 @@ fun VodScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     else -> Text(
-                                        "已经到底了 · 共 ${if (pageTotal > 0) pageTotal else pageItems.size} 条",
+                                        // 站点说过总数就用它；没说过（含 2147483647 这类哨兵值）
+                                        // 只说「已加载多少条」—— 不假装知道这个分类一共多少
+                                        if (pageTotal > 0) "已经到底了 · 共 $pageTotal 条"
+                                        else "没有更多了 · 已加载 ${pageItems.size} 条",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
