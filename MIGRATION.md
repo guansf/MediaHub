@@ -233,6 +233,10 @@ python tools/pack_migration.py [可选输出路径]
    `HttpURLConnection`，新增 `core/net/UrlIdn`（只转 authority 里的 host）在 `AndroidHttp`
    三处建连接前调用；保存与展示保持原文。真机 `config payload ok sites=50`、冷启动自动恢复、
    片单 20 条。见报告 43.5 / 清单「中文域名配置地址」节。
+   分类浏览修复（同日第 44-45 轮）：页码不再显示站点用来占位的 `2147483647`（`VodPage.knownPageCount`
+   剔除哨兵值、空页不再摆「加载更多」）；分类点进去全空的真因是站点 `type_id` 写成 JSON 数字，
+   `Json.str` 只认字符串导致 id 退化成中文名，改用 `textOf()` 后 tid=21，动作片 19 条、
+   国产剧两页 39 条都能翻。见报告第四十四、四十五轮 / 清单「分类页码」「分类页取不到内容」节。
 
 1. **桌面端 Tauri + mpv 骨架**：未开工。
 
