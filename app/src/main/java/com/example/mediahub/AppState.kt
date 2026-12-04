@@ -28,6 +28,7 @@ import com.example.mediahub.core.net.NetworkPolicy
 import com.example.mediahub.core.vod.AssembledSource
 import com.example.mediahub.core.vod.SearchService
 import com.example.mediahub.core.vod.SourceFactory
+import com.example.mediahub.core.vod.SourceTitle
 import com.example.mediahub.shim.ShimHttpBridge
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -102,6 +103,20 @@ object AppState {
 
     /** 当前真实配置地址（UI 显示用）。 */
     var realConfigUrl: String = ""
+        private set
+
+    /**
+     * 当前配置源的显示名，如「饭太硬」。
+     *
+     * 存的是**配置源**这一层，不是解析后锁定的站点名：用户填的是哪份配置，
+     * 标题就该说哪份配置。站点名（`🌞光影┃不卡`）只留在日志里 ——
+     * 它属于内部实现，出现在标题里会让人以为自己填错了地址。
+     *
+     * 取值优先级见 [com.example.mediahub.core.vod.SourceTitle.resolve]：
+     * 用户手写 > 配置自报 > 地址推导。
+     */
+    @Volatile
+    var sourceTitle: String = ""
         private set
 
     private var mockRepo: ConfigRepository? = null
@@ -353,6 +368,7 @@ object AppState {
         searchService = SearchService(source.spider)
         mode = SourceMode.DEMO
         realConfigUrl = ""
+        sourceTitle = ""
         applyKeySet(state.config.keySet)
         android.util.Log.i(
             "MediaHub",
@@ -475,6 +491,11 @@ object AppState {
         searchService = SearchService(effective.spider)
         mode = SourceMode.REAL
         realConfigUrl = url
+        sourceTitle = SourceTitle.resolve(
+            url = url,
+            override = context?.let { VodSourceStore.get(it).customName() }.orEmpty(),
+            configTitle = state.config.title,
+        )
         applyKeySet(state.config.keySet)
         if (state.fromCache) {
             android.util.Log.i(

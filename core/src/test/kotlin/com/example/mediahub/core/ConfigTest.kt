@@ -93,6 +93,20 @@ class ConfigTest {
         assertEquals(a, ConfigRepository.md5(MockConfigSource.LINE_A))
     }
 
+    @Test
+    fun `config self reported name becomes title`() {
+        // 配置顶层写了 name/title 就以它为准：这是作者给这份源起的名字，
+        // 比从域名猜的准；没写时留空，由界面按地址推导。
+        val withName = ConfigRepository(fetcher = { """{"name":"我的影视仓","sites":[]}""" }).load("http://a.test/tv")
+        assertEquals("我的影视仓", withName.config.title)
+
+        val withTitle = ConfigRepository(fetcher = { """{"title":"备用标题","sites":[]}""" }).load("http://b.test/tv")
+        assertEquals("备用标题", withTitle.config.title)
+
+        val plain = ConfigRepository(fetcher = { """{"sites":[]}""" }).load("http://c.test/tv")
+        assertEquals("", plain.config.title)
+    }
+
     private val fetchLog = mutableListOf<String>()
     private fun mockFetch(url: String): String {
         fetchLog.add(url)

@@ -159,6 +159,8 @@ class ConfigRepository(
         }
         return AppConfig(
             sites = sites,
+            // 配置自报的名字：写了就用它当「配置源」显示名，没写由调用方按地址推导
+            title = Json.str(obj["name"]).ifEmpty { Json.str(obj["title"]) },
             spider = Json.str(obj["spider"]),
             parses = Json.asArray(obj["parses"]).map { Json.str(it) },
             flags = Json.asArray(obj["flags"]).map { Json.str(it) },

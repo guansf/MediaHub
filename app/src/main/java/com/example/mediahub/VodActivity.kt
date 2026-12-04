@@ -261,9 +261,9 @@ class VodActivity : ComponentActivity() {
         // 动态源的名字本身已带来源类型（JS / JAR / CSP），再拼「动态源 ·」会把
         // TopAppBar 撑成两行，把下方列表又挤掉一截
         AppState.mode == AppState.SourceMode.DYNAMIC -> AppState.source.spider.name.removeSuffix(" 动态源")
-        // 用 spider.name 而不是 site.name：多站配置要等首页拉完才锁定实际站点，
-        // 锁定前显示「多站（16）」比显示第一个（可能是挂掉的）站名更诚实。
-        AppState.isReal -> "真实源 · ${AppState.source.spider.name}"
+        // 真实源只说「哪份配置」（饭太硬 / 创享影视）。解析后锁定的是哪个站点是内部实现，
+        // 摆在标题里会让人以为自己填错了地址；站点名仍留在日志的 csp auto ready 里。
+        AppState.isReal -> AppState.sourceTitle.ifBlank { "真实源 · ${AppState.source.spider.name}" }
         else -> "演示源 · ${AppState.activeLineName()}"
     }
 
@@ -788,13 +788,17 @@ class VodActivity : ComponentActivity() {
             VodSourceStore.get(this@VodActivity).save(url)
             Log.i(TAG, "[CHECK] real source ready url=$url parsers=${AppState.source.dispatcher.resolverNames}")
             labelState = sourceLabel()
+            // 状态行说配置源名，不说内部站点名：用户填的是「饭太硬」，
+            // 告诉他「已加载：🌞光影┃不卡」只会让他怀疑是不是用错了配置。
+            val name = AppState.sourceTitle.ifBlank { AppState.source.site?.name ?: "配置源" }
             val site = AppState.source.site?.name
+            Log.i(TAG, "[CHECK] real source site locked=$site title=$name")
             LoadOutcome(
                 ok = true,
                 message = if (AppState.lastConfigFromCache) {
-                    "已用离线缓存加载：$site（网络不可用，站点列表是上次保存的）"
+                    "已用离线缓存加载：$name（网络不可用，站点列表是上次保存的）"
                 } else {
-                    "真实源已加载：$site"
+                    "配置源已加载：$name"
                 },
             )
         } catch (e: Exception) {
@@ -1013,6 +1017,9 @@ fun VodScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val vodStore = remember { VodSourceStore.get(context) }
     var realUrl by remember { mutableStateOf(vodStore.url()) }
+    // 手写的源名，留空就按地址自动识别（饭太硬 / 创享影视）。
+    // 名字只影响标题，不参与加载 —— 填错了也不该让配置读不出来。
+    var sourceName by remember { mutableStateOf(vodStore.customName()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     // ── 分类浏览与分页 ──
@@ -1136,8 +1143,8 @@ fun VodScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                // 单行 + 省略：源名长起来（「真实源 · 公网采集站(非凡)」）会把顶栏撑成两行，
-                // 而顶栏每多一行，下面片单就少一行。
+                // 单行 + 省略：源名长起来（配置里写了很长的名字、或回退到内部站点名）
+                // 会把顶栏撑成两行，而顶栏每多一行，下面片单就少一行。
                 title = {
                     Text(
                         "MediaHub · $sourceLabel",
@@ -1178,7 +1185,15 @@ fun VodScreen(
                 OutlinedTextField(
                     value = realUrl,
                     onValueChange = { realUrl = it },
-                    label = { Text("真实配置地址（电脑本地服务 / 远程订阅）") },
+                    label = { Text("配置源地址（远程订阅 / 电脑本地服务）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = sourceName,
+                    onValueChange = { sourceName = it },
+                    label = { Text("显示名称（可留空，按地址自动识别）") },
+                    placeholder = { Text("例如：饭太硬") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1194,6 +1209,7 @@ fun VodScreen(
                             onClick = {
                                 status = onClearReal()
                                 realUrl = ""
+                                sourceName = ""
                                 urlEditing = false
                                 scope.launch { catalogLoad = catalogLoader() }
                             },
@@ -1214,9 +1230,15 @@ fun VodScreen(
                         .clickable { urlEditing = true },
                 ) {
                     Text("配置源　", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // 折叠态说「哪份配置」（饭太硬），地址放在展开框里：
+                    // 一行既放不下整条地址，也不是用户想确认的信息。
                     Text(
-                        realUrl.ifBlank { "未设置（当前为内置演示片单）" },
-                        style = MaterialTheme.typography.bodySmall,
+                        if (realUrl.isBlank()) {
+                            "未设置（当前为内置演示片单）"
+                        } else {
+                            sourceLabel.removePrefix("真实源 · ").ifBlank { realUrl }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -1232,6 +1254,9 @@ fun VodScreen(
                         status = "请先填写配置地址（点「改」展开输入框）"
                         return@Button
                     }
+                    // 名字必须在加载前落盘：AppState 加载时要读它来定标题，
+                    // 等加载完再写，标题就要等下一次点击才更新。
+                    vodStore.saveName(sourceName)
                     status = "加载中..."
                     scope.launch {
                         val result = onLoadReal(realUrl)
@@ -1245,7 +1270,7 @@ fun VodScreen(
                         outcome = null
                         status = result.message + catalogSuffix(load)
                     }
-                }) { Text("加载真实源") }
+                }) { Text("加载配置源") }
                 Spacer(Modifier.padding(8.dp))
                 Button(onClick = {
                     // 片单标题和来源提示都在搜索框下方，手指不往上滑根本看不见。

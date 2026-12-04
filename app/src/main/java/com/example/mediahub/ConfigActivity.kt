@@ -98,6 +98,8 @@ fun ConfigScreen(
     val lines = remember(version, lastMsg) { AppState.lines() }
     val sites = remember(version, lastMsg) { AppState.sites() }
     val flags = remember(version, lastMsg) { AppState.flags() }
+    val sourceTitle = remember(version, lastMsg) { AppState.sourceTitle }
+    val configUrl = remember(version, lastMsg) { AppState.realConfigUrl }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("MediaHub · 线路管理") }) }
@@ -145,9 +147,18 @@ fun ConfigScreen(
             }
 
             Spacer(Modifier.height(12.dp))
-            Text("当前站点 (${sites.size})", style = MaterialTheme.typography.titleMedium)
-            sites.forEach { site ->
-                Text("  · $site", style = MaterialTheme.typography.bodyMedium)
+            // 配置源这一层才是用户填的东西，站点是内部实现：
+            // 把「🌞光影┃不卡」当源名报出来，用户会以为自己填错了地址。
+            Text(
+                "配置源：${sourceTitle.ifBlank { if (configUrl.isBlank()) "内置演示源" else "未命名配置" }}",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (configUrl.isNotBlank()) {
+                Text(configUrl, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            } else {
+                sites.forEach { site ->
+                    Text("  · $site", style = MaterialTheme.typography.bodyMedium)
+                }
             }
             Text("VIP 标识：${flags.joinToString(", ").ifEmpty { "无" }}", style = MaterialTheme.typography.bodySmall)
 

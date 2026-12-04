@@ -28,6 +28,13 @@ data class Site(
 /** 单个仓库的配置内容。 */
 data class AppConfig(
     val sites: List<Site>,
+    /**
+     * 配置自报的名字（顶层 `name` / `title`）。
+     *
+     * 大多数订阅不写，界面就按地址推导（`SourceTitle`）；写了就以它为准 ——
+     * 这是配置作者给这份源起的名字，比从域名猜的准。
+     */
+    val title: String = "",
     val spider: String = "",
     val parses: List<String> = emptyList(),
     val flags: List<String> = emptyList(),

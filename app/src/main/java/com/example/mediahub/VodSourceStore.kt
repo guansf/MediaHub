@@ -21,20 +21,41 @@ class VodSourceStore private constructor(context: Context) {
     /** 当前点播真实源地址，空串表示未设置（走内置演示源）。 */
     fun url(): String = prefs.getString(KEY_URL, "").orEmpty()
 
+    /**
+     * 用户给这份源起的名字，空串表示没填。
+     *
+     * 只影响界面标题，不参与加载：名字填错了不该让配置读不出来。
+     */
+    fun customName(): String = prefs.getString(KEY_NAME, "").orEmpty()
+
     fun hasCustom(): Boolean = url().isNotBlank()
 
-    fun save(url: String) {
-        prefs.edit().putString(KEY_URL, url.trim()).apply()
+    fun save(url: String, name: String = customName()) {
+        prefs.edit()
+            .putString(KEY_URL, url.trim())
+            .putString(KEY_NAME, name.trim())
+            .apply()
     }
 
-    /** 清除真实源，回到内置演示源。 */
+    /**
+     * 只改名字。
+     *
+     * 名字要在「点加载」之前落盘：加载时 AppState 会读它来定标题，
+     * 加载完再写就只能等下一次点击才生效了。
+     */
+    fun saveName(name: String) {
+        prefs.edit().putString(KEY_NAME, name.trim()).apply()
+    }
+
+    /** 清除真实源，回到内置演示源。名字一起清：留着下次换源会张冠李戴。 */
     fun clear() {
-        prefs.edit().remove(KEY_URL).apply()
+        prefs.edit().remove(KEY_URL).remove(KEY_NAME).apply()
     }
 
     companion object {
         private const val PREFS = "mediahub_vod"
         private const val KEY_URL = "real_url"
+        private const val KEY_NAME = "display_name"
 
         @Volatile
         private var instance: VodSourceStore? = null
