@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -74,6 +75,14 @@ class MainActivity : ComponentActivity() {
     /** 首页顶部的「继续观看」；每次回前台刷新，因为刚播完一条就该变。 */
     private val resumeRecord = mutableStateOf<WatchRecord?>(null)
 
+    /**
+     * 建频道表时用的直播源地址。
+     *
+     * 频道列表在 onCreate 里解析好交给 Compose，运行期不会自己重读 ——
+     * 设置页换了订阅源回首页，得靠比对这里的值来触发重建。
+     */
+    private var liveUrlAtCreate = ""
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -90,6 +99,7 @@ class MainActivity : ComponentActivity() {
         // 自定义订阅源优先：填过地址就用上次成功拉取的原文还原频道（离线也能起），
         // 否则退回内置演示源。原文为空（首次设置还没拉成功）也退回演示源。
         val liveStore = LiveSourceStore.get(this)
+        liveUrlAtCreate = liveStore.url()
         val customRaw = if (liveStore.hasCustom()) liveStore.raw() else ""
         val channels = if (customRaw.isNotBlank()) {
             PlaylistParser.parse(customRaw).ifEmpty { PlaylistParser.parse(MockData.mockPlaylist()) }
@@ -140,13 +150,9 @@ class MainActivity : ComponentActivity() {
                         Log.i(TAG, "[CHECK] open vod screen")
                         startActivity(Intent(this@MainActivity, VodActivity::class.java))
                     },
-                    onOpenConfig = {
-                        Log.i(TAG, "[CHECK] open config screen")
-                        startActivity(Intent(this@MainActivity, ConfigActivity::class.java))
-                    },
-                    onOpenLiveSource = {
-                        Log.i(TAG, "[CHECK] open live source screen")
-                        startActivity(Intent(this@MainActivity, LiveSourceActivity::class.java))
+                    onOpenSettings = {
+                        Log.i(TAG, "[CHECK] open settings screen")
+                        startActivity(SettingsActivity.intent(this@MainActivity))
                     },
                     onPlay = { channel ->
                         Log.i(TAG, "[CHECK] play channel=${channel.name} url=${channel.primaryUrl}")
@@ -214,6 +220,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 设置页可能刚换过直播订阅源。频道表是 onCreate 里解析好交给 Compose 的，
+        // 不重建的话回首页看到的还是旧频道，用户会以为设置没生效。
+        val liveNow = LiveSourceStore.get(this).url()
+        if (liveNow != liveUrlAtCreate) {
+            Log.i(TAG, "[CHECK] live source changed in settings, rebuild channels: $liveUrlAtCreate -> $liveNow")
+            liveUrlAtCreate = liveNow
+            recreate()
+            return
+        }
         // 从播放页返回时刷新「继续观看」：刚看过的条目要立刻顶到最上面
         val latest = WatchHistoryStore.get(this).latest()
         resumeRecord.value = latest
@@ -239,8 +254,7 @@ fun MainScreen(
     onRemoteConsumed: () -> Unit,
     onChannelCount: (Int) -> Unit,
     onOpenVod: () -> Unit,
-    onOpenConfig: () -> Unit,
-    onOpenLiveSource: () -> Unit,
+    onOpenSettings: () -> Unit,
     onResumePlay: (WatchRecord) -> Unit,
     onPlay: (Channel) -> Unit,
     onCatchup: (Channel, com.example.mediahub.core.model.Program) -> Unit,
@@ -488,30 +502,29 @@ fun MainScreen(
                         Text("播放", style = MaterialTheme.typography.bodyMedium)
                     }
 
-                    // 二级入口放在底部：点播 / 线路 / 直播源，遥控器一处上下移动即可。
+                    // 二级入口放在底部。三个按钮收成两个：线路与直播源本质都是「配置」，
+                    // 分散在首页只会让用户以为要在三处分别设置同一份源（见 SettingsActivity 注释）。
+                    // 这台 MI6 的手势区从 y≈1800 开始，按钮压在里面会「点十次中三次」。
+                    // 用 Row 之后的 Spacer 占位把它顶上来：改 Row 自己的 padding 不生效
+                    // （Row 高度变了，但它在 Column 末尾仍然贴底，按钮位置一格没动）。
                     Spacer(Modifier.height(6.dp))
-                    Row(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding()) {
                         OutlinedButton(
                             onClick = onOpenVod,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("点播", style = MaterialTheme.typography.bodyMedium)
                         }
-                        Spacer(Modifier.padding(horizontal = 4.dp))
+                        Spacer(Modifier.padding(horizontal = 6.dp))
                         OutlinedButton(
-                            onClick = onOpenConfig,
+                            onClick = onOpenSettings,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("线路", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Spacer(Modifier.padding(horizontal = 4.dp))
-                        OutlinedButton(
-                            onClick = onOpenLiveSource,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("直播源", style = MaterialTheme.typography.bodyMedium)
+                            Text("设置", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
+                    // 手势避让：把两个入口抬到 y≈1740，离开系统底部手势区
+                    Spacer(Modifier.height(28.dp))
                 }
             }
         }

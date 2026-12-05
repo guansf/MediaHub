@@ -85,6 +85,17 @@ class VodActivity : ComponentActivity() {
     private var labelState by mutableStateOf("")
 
     /**
+     * 设置页换过源之后自增，推给 [VodScreen] 触发片单重拉。
+     *
+     * 配置源的唯一编辑入口在设置页，点播页只是展示 —— 用户改完源按返回回到这里，
+     * 片单还是旧的会让人以为没生效。
+     */
+    private var reloadToken by mutableStateOf(0)
+
+    /** 上次看到的源地址。和 store 比对，用来判断「源在别处被换过」。 */
+    private var lastSeenSourceUrl = ""
+
+    /**
      * 分类表。必须放在 Activity 而不是 Composable 里：它由片单加载顺手刷新，
      * 而片单加载在十几个入口（切源、刷新、演练）都会触发，放 Composable 里会漏刷新。
      */
@@ -150,6 +161,10 @@ class VodActivity : ComponentActivity() {
             }
         }
 
+        // 记下进页面时的源地址：onResume 靠它判断源是否在设置页被换过。
+        // 必须在 preset 落盘之后读，否则 intent 入口会被自己误判成「外部换源」。
+        lastSeenSourceUrl = VodSourceStore.get(this).url()
+
         setContent {
             MaterialTheme {
                 VodScreen(
@@ -169,8 +184,11 @@ class VodActivity : ComponentActivity() {
                     onOpenFavorite = { favorite -> openDetail(favorite.toVod()) },
                     onResumeFavorite = { favorite -> resumeFavorite(favorite) },
                     onRemoveFavorite = { favorite -> removeFavorite(favorite) },
-                    onLoadReal = { url -> loadReal(url) },
-                    onClearReal = { clearReal() },
+                    reloadToken = reloadToken,
+                    onOpenSettings = {
+                        Log.i(TAG, "[CHECK] vod open settings from source row")
+                        startActivity(SettingsActivity.intent(this))
+                    },
                     onLoadDynamic = { kind -> loadDynamic(kind) },
                 )
             }
@@ -181,6 +199,23 @@ class VodActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshFavorites()
+        syncSourceFromStore()
+    }
+
+    /**
+     * 把设置页改过的配置源同步进界面。
+     *
+     * 设置页和点播页在同一个进程里，AppState 已经被换掉了，但 Composable 里的
+     * `sourceLabel` 和片单还是进页面时那份 —— 不推一次 token，用户会看到
+     * 「标题写着新源、列表还是旧片单」，然后怀疑自己改错了。
+     */
+    private fun syncSourceFromStore() {
+        val configured = VodSourceStore.get(this).url()
+        if (configured == lastSeenSourceUrl) return
+        lastSeenSourceUrl = configured
+        labelState = sourceLabel()
+        reloadToken += 1
+        Log.i(TAG, "[CHECK] vod source changed outside, reload catalog url=$configured label=$labelState")
     }
 
     /**
@@ -823,15 +858,6 @@ class VodActivity : ComponentActivity() {
         }
     }
 
-    /** 清除点播真实源，回到内置演示片单。下次启动也不会再自动恢复。 */
-    private fun clearReal(): String {
-        VodSourceStore.get(this).clear()
-        AppState.switchToDemo()
-        labelState = sourceLabel()
-        Log.i(TAG, "[CHECK] vod source cleared, back to demo")
-        return "已清除点播源，回到内置演示片单"
-    }
-
     /**
      * 解析链路端到端验证（仅 adb intent 触发，不在 UI 暴露）。
      *
@@ -1013,8 +1039,10 @@ fun VodScreen(
     onOpenFavorite: (Favorite) -> Unit,
     onResumeFavorite: (Favorite) -> Unit,
     onRemoveFavorite: (Favorite) -> Unit,
-    onLoadReal: suspend (String) -> LoadOutcome,
-    onClearReal: () -> String,
+    /** 设置页换过配置源后自增：片单要按新源重拉。0 是首次进入。 */
+    reloadToken: Int,
+    /** 配置源只在设置页改；点播页这一行只是入口。 */
+    onOpenSettings: () -> Unit,
     onLoadDynamic: suspend (String) -> String,
 ) {
     var keyword by remember { mutableStateOf("") }
@@ -1024,18 +1052,11 @@ fun VodScreen(
     // 收藏视图。它和搜索、分类三者互斥：同一个列表位置只能有一个数据源，
     // 否则会出现「切到收藏了但下面的列表还是片单」这种串台。
     var showFavorites by remember { mutableStateOf(false) }
-    // 地址默认收起成一行：这个输入框占 80dp，而它一个月也改不了几次，
-    // 占的是片单列表的位置 —— 首屏该留给内容。
-    var urlEditing by remember { mutableStateOf(false) }
     // 地址只认用户存过的那一个，不再给构建期测试地址兜底：
     // 验证期那个 127.0.0.1 是本机 mock，留在默认地址里会让真机用户以为"线路是本地的"。
     // 没配地址就该是空的——点播页本身有内置演示片单，不靠一个死地址撑首屏。
     val context = androidx.compose.ui.platform.LocalContext.current
     val vodStore = remember { VodSourceStore.get(context) }
-    var realUrl by remember { mutableStateOf(vodStore.url()) }
-    // 手写的源名，留空就按地址自动识别（饭太硬 / 创享影视）。
-    // 名字只影响标题，不参与加载 —— 填错了也不该让配置读不出来。
-    var sourceName by remember { mutableStateOf(vodStore.customName()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     // ── 分类浏览与分页 ──
@@ -1071,8 +1092,6 @@ fun VodScreen(
      * 原始的 `GET failed: https://api.ffzyapi.com/api.php/provide/vod/?ac=videolist&pg=1
      * (Unable to resolve host …)` 前面全是 URL，直接截断会把真正原因切掉 —— 用户看到
      * 半截网址，反而不知道是「断网」还是「站点挂了」。
-     *
-     * 放在 [catalogSuffix] 之前：Kotlin 局部函数不支持前向引用。
      */
     fun shortError(msg: String?): String {
         val text = msg?.trim().orEmpty()
@@ -1083,19 +1102,6 @@ fun VodScreen(
             text.contains("refused", ignoreCase = true) -> "连接被拒绝"
             else -> text.take(40)
         }
-    }
-
-    /**
-     * 把片单结果压成一句可拼在状态行后面的短语。
-     *
-     * 片单标题与来源提示都在搜索框下方，不往上滑看不见；只更新那里等于没反馈。
-     * 所以「加载真实源」这类动作要把片单结果一起并进顶部可见的 status。
-     */
-    fun catalogSuffix(load: CatalogLoad): String = when {
-        load.failed -> "；片单拉取失败：${shortError(load.error)}"
-        load.fromCache -> "；片单是${load.ageLabel()}的缓存（${load.items.size} 条）"
-        load.items.isEmpty() -> "；这个站没有片单"
-        else -> ""
     }
 
     /**
@@ -1150,7 +1156,9 @@ fun VodScreen(
         scope.launch { loadPage(cat, 1) }
     }
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    androidx.compose.runtime.LaunchedEffect(reloadToken) {
+        // reloadToken 变化 = 设置页换过配置源，片单必须按新源重拉；
+        // 首次进入（0）也走这里，不要另开一个 LaunchedEffect(Unit) 重复请求一次。
         catalogLoad = catalogLoader()
     }
 
@@ -1202,98 +1210,32 @@ fun VodScreen(
         }
     ) { padding ->
         Column(Modifier.padding(padding).padding(16.dp).fillMaxSize()) {
-            // 地址行：默认只占一行文字，点一下才展开输入框
-            if (urlEditing) {
-                OutlinedTextField(
-                    value = realUrl,
-                    onValueChange = { realUrl = it },
-                    label = { Text("配置源地址（远程订阅 / 电脑本地服务）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+            // 配置源只展示、不在这里改：地址的统一入口是设置页。
+            // 之前点播页也能展开编辑，同一份地址两处可改，用户会疑惑「到底哪个生效」——
+            // 实际生效的永远只是最后一次点了「加载」的那份。
+            Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenSettings() },
+            ) {
+                Text("配置源　", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (vodStore.url().isBlank()) {
+                        "未设置（当前为内置演示片单）"
+                    } else {
+                        sourceLabel.ifBlank { vodStore.url() }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                    color = if (vodStore.url().isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface,
                 )
-                OutlinedTextField(
-                    value = sourceName,
-                    onValueChange = { sourceName = it },
-                    label = { Text("显示名称（可留空，按地址自动识别）") },
-                    placeholder = { Text("例如：饭太硬") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    androidx.compose.material3.TextButton(
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
-                        onClick = { urlEditing = false },
-                    ) { Text("收起地址", style = MaterialTheme.typography.bodySmall) }
-                    if (realUrl.isNotBlank()) {
-                        Spacer(Modifier.padding(horizontal = 8.dp))
-                        androidx.compose.material3.TextButton(
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
-                            onClick = {
-                                status = onClearReal()
-                                realUrl = ""
-                                sourceName = ""
-                                urlEditing = false
-                                scope.launch { catalogLoad = catalogLoader() }
-                            },
-                        ) {
-                            Text(
-                                "清除地址",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { urlEditing = true },
-                ) {
-                    Text("配置源　", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    // 折叠态说「哪份配置」（饭太硬），地址放在展开框里：
-                    // 一行既放不下整条地址，也不是用户想确认的信息。
-                    Text(
-                        if (realUrl.isBlank()) {
-                            "未设置（当前为内置演示片单）"
-                        } else {
-                            sourceLabel.removePrefix("真实源 · ").ifBlank { realUrl }
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                        color = if (realUrl.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text("改", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                }
+                Text("改", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }
-            Row {
-                Button(onClick = {
-                    if (realUrl.isBlank()) {
-                        status = "请先填写配置地址（点「改」展开输入框）"
-                        return@Button
-                    }
-                    // 名字必须在加载前落盘：AppState 加载时要读它来定标题，
-                    // 等加载完再写，标题就要等下一次点击才更新。
-                    vodStore.saveName(sourceName)
-                    status = "加载中..."
-                    scope.launch {
-                        val result = onLoadReal(realUrl)
-                        if (!result.ok) {
-                            // 失败把输入框回滚到实际生效的地址：否则会出现「框里写着 A，
-                            // 片单还是 B」的错位，用户以为 A 生效了。
-                            realUrl = vodStore.url()
-                        }
-                        val load = catalogLoader()
-                        catalogLoad = load
-                        outcome = null
-                        status = result.message + catalogSuffix(load)
-                    }
-                }) { Text("加载配置源") }
-                Spacer(Modifier.padding(8.dp))
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Button(onClick = {
                     // 片单标题和来源提示都在搜索框下方，手指不往上滑根本看不见。
                     // 所以刷新结果必须回写到可见的 status 行，否则用户点完只能感觉「没反应」。
@@ -1310,6 +1252,8 @@ fun VodScreen(
                         }
                     }
                 }) { Text("刷新片单") }
+                Spacer(Modifier.padding(horizontal = 6.dp))
+                androidx.compose.material3.OutlinedButton(onClick = onOpenSettings) { Text("设置") }
             }
             if (status.isNotEmpty()) {
                 // 错误信息可能很长（例如 jar 契约不匹配的完整说明），限高三行并省略，
