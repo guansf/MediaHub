@@ -261,6 +261,10 @@ python tools/pack_migration.py [可选输出路径]
 
 > **已完成（2026-12-01）**：release 签名包 + R8 混淆。密钥（PKCS12，10000 天）与口令只存在 `local.properties` / `keystore/`（均不入库），`apksigner` 验到 v2+v3 双方案，APK 34.0MB → 22.1MB。混淆规则里 5 条 keep 全部对应「非法引用」，其中 `core.dynamic.**` 那条是真机抓出来的 bug（`NoClassDefFoundError: SpiderNetBridge`）。细节见 `android-verify/verification_checklist.md` 第 18 节。
 
+### 7.2 补充（2026-12-05）
+
+- **影视仓式 UI 落地** → **已完成**：三款深色提案被用户推翻，改为照影视仓官网界面语言改造——浅色底 + 橙红 #FF5C38、顶部搜索与频道 Tab、海报网格、底部四 Tab（首页/直播/点播/设置）；详情页加海报头图与「讨论/弹幕暂未开放」标注。海报用自研 `PosterImage`（HttpURLConnection + UrlIdn + 双层缓存）而非 Coil，避开与 CSP jar 的 okhttp3 垫片类冲突。真机五界面逐页验证通过，单测 469 全绿。见报告第四十七轮 / 清单第 47 节。
+
 ### 7.3 已决定不做
 
 以下几项不再计入待办：
