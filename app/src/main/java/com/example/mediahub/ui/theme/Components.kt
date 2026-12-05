@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,7 +35,7 @@ import androidx.compose.ui.unit.dp
  * 三页放在一起像三个 App。改一处即可全局生效。
  */
 
-/** 内容卡片：深色底上靠「更亮一级的表面」分层，不用阴影。 */
+/** 内容卡片：浅色底上用白卡片 + 淡边框分层，轻阴影浮起。 */
 @Composable
 fun MediaCard(
     modifier: Modifier = Modifier,
@@ -48,13 +50,20 @@ fun MediaCard(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = if (highlighted) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
+                MediaHubColors.AccentContainer
             } else {
-                MaterialTheme.colorScheme.surfaceContainer
+                MaterialTheme.colorScheme.surface
             },
         ),
-        // 深色主题下 elevation 阴影几乎不可见，反而让卡片边缘发灰；靠亮度差分层
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        // 浅色主题需要一点阴影让白卡片从浅灰底上浮起来；深色版这里曾经是 0.dp
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = if (highlighted) 2.dp else 1.dp,
+        ),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (highlighted) MediaHubColors.Accent.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant,
+        ),
     ) {
         Column(Modifier.padding(14.dp), content = content)
     }
@@ -218,4 +227,255 @@ fun OutlinedBox(
             .padding(12.dp),
         content = content,
     )
+}
+
+// ─────────────────────────────────────────────────────────────
+// 影视仓式布局组件（底部四 Tab 改造新增）
+// ─────────────────────────────────────────────────────────────
+
+/** 底部四个一级入口。三个 Activity 共用，点击跳到对应页面。 */
+enum class AppTab(val label: String, val glyph: String) {
+    HOME("首页", "⌂"),
+    LIVE("直播", "▤"),
+    VOD("点播", "▦"),
+    SETTINGS("设置", "◉"),
+}
+
+/**
+ * 常驻底部四 Tab。
+ *
+ * 放在 Scaffold 的 bottomBar 里，由各 Activity 传入当前页与跳转回调。
+ * 手势区避让：MI 6 gesture 区从 y≈1800 起，bottomBar 自带 navigationBarsPadding，
+ * 原型里四 Tab 是常驻的，真机上必须保证第四项「设置」能点到。
+ */
+@Composable
+fun AppBottomBar(
+    current: AppTab,
+    onSelect: (AppTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.material3.Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
+        color = MediaHubColors.Surface,
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppTab.entries.forEach { tab ->
+                val active = tab == current
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelect(tab) }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = tab.glyph,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (active) MediaHubColors.Accent else MediaHubColors.TextTertiary,
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (active) MediaHubColors.Accent else MediaHubColors.TextSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 横向频道/分类 Tab：选中项橙红 + 下方 2dp 指示条，未选中灰色。 */
+@Composable
+fun ChannelTabs(
+    items: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.foundation.lazy.LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        itemsIndexed(items) { index, label ->
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 4.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (index == selectedIndex) MediaHubColors.Accent
+                    else MediaHubColors.TextSecondary,
+                    fontWeight = if (index == selectedIndex) androidx.compose.ui.text.font.FontWeight.Bold
+                    else androidx.compose.ui.text.font.FontWeight.Normal,
+                )
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    Modifier
+                        .width(18.dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(
+                            if (index == selectedIndex) MediaHubColors.Accent
+                            else androidx.compose.ui.graphics.Color.Transparent,
+                        ),
+                )
+            }
+        }
+    }
+}
+
+/** 顶部搜索条：圆角白底 + 占位提示，右侧可选操作图标。 */
+@Composable
+fun SearchBar(
+    hint: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(999.dp))
+            .background(MediaHubColors.Surface)
+            .border(1.dp, MediaHubColors.Outline, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "⌕",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MediaHubColors.TextTertiary,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = hint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MediaHubColors.TextTertiary,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (trailing != null) trailing()
+    }
+}
+
+/**
+ * 海报卡片：影视仓式 3:4 竖图 + 底部渐变遮罩片名。
+ *
+ * 源站的 pic 字段不一定返回（有的站点只有文字），所以留了 fallback：
+ * 没有 URL 时用「片名首字 + 中性底色」占位，不显示空白框——
+ * 空框会被当成加载失败，而首字占位用户能看懂这是什么。
+ */
+@Composable
+fun PosterCard(
+    title: String,
+    pic: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabledBadge: String? = null,
+) {
+    val fallbackColors = listOf(
+        Color(0xFFC9455E), Color(0xFF2B6CA3), Color(0xFFC98A2E),
+        Color(0xFF3F9C86), Color(0xFF7A55B5), Color(0xFFB0503C),
+    )
+    val fallback = fallbackColors[title.hashCode().let { if (it == Int.MIN_VALUE) 0 else it % fallbackColors.size }.let { if (it < 0) -it else it }]
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(fallback)
+            .clickable(onClick = onClick),
+    ) {
+        if (pic.isNotBlank()) {
+            PosterImage(
+                url = pic,
+                contentDescription = title,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = title.take(1),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White.copy(alpha = 0.82f),
+                )
+            }
+        }
+        // 片名压在图片底部：渐变遮罩保证白字在任何海报上都可读
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color(0xCC000000)),
+                    ),
+                )
+                .padding(top = 16.dp, bottom = 5.dp, start = 5.dp, end = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!enabledBadge.isNullOrBlank()) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(MediaHubColors.Accent)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                Text(enabledBadge, style = MaterialTheme.typography.labelSmall, color = Color.White)
+            }
+        }
+    }
+}
+
+/** 横向海报行：分区标题 + 一行海报（固定高度，超出横向滚动）。 */
+@Composable
+fun PosterRow(
+    title: String,
+    items: List<Pair<String, String>>, // title to pic
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: String? = null,
+) {
+    Column(modifier.fillMaxWidth()) {
+        SectionHeader(title = title, trailing = trailing)
+        Spacer(Modifier.height(8.dp))
+        androidx.compose.foundation.lazy.LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(items) { _, (name, pic) ->
+                PosterCard(
+                    title = name,
+                    pic = pic,
+                    onClick = { onOpen(name) },
+                    modifier = Modifier.width(96.dp),
+                )
+            }
+        }
+    }
 }

@@ -39,6 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.example.mediahub.ui.theme.AppBottomBar
+import com.example.mediahub.ui.theme.AppTab
+import com.example.mediahub.ui.theme.MediaHubColors
 import com.example.mediahub.ui.theme.MediaHubTheme
 import com.example.mediahub.ui.theme.MediaCard
 import com.example.mediahub.ui.theme.SectionHeader
@@ -108,6 +111,9 @@ class SettingsActivity : ComponentActivity() {
                         version.value += 1
                     },
                     onSwitchLine = { index -> lifecycleScope.launch { switchLine(index) } },
+                    onOpenHome = { startActivity(android.content.Intent(this@SettingsActivity, MainActivity::class.java)) },
+                    onOpenLive = { startActivity(android.content.Intent(this@SettingsActivity, MainActivity::class.java)) },
+                    onOpenVod = { startActivity(android.content.Intent(this@SettingsActivity, VodActivity::class.java)) },
                 )
             }
         }
@@ -217,6 +223,9 @@ fun SettingsScreen(
     onLoadLive: (url: String) -> Unit,
     onClearLive: () -> Unit,
     onSwitchLine: (index: Int) -> Unit,
+    onOpenHome: () -> Unit = {},
+    onOpenLive: () -> Unit = {},
+    onOpenVod: () -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val vodStore = remember { VodSourceStore.get(context) }
@@ -235,6 +244,15 @@ fun SettingsScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            AppBottomBar(current = AppTab.SETTINGS, onSelect = { tab ->
+                when (tab) {
+                    AppTab.SETTINGS -> Unit
+                    AppTab.HOME, AppTab.LIVE -> onOpenHome()
+                    AppTab.VOD -> onOpenVod()
+                }
+            })
+        },
         topBar = {
             TopAppBar(
                 title = {

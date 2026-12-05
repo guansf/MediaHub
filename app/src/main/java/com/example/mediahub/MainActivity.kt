@@ -53,7 +53,11 @@ import com.example.mediahub.core.live.PlaylistParser
 import com.example.mediahub.core.live.ProgramDetailBuilder
 import com.example.mediahub.core.live.RemoteChannelInput
 import com.example.mediahub.core.model.Channel
+import com.example.mediahub.ui.theme.AppBottomBar
+import com.example.mediahub.ui.theme.AppTab
+import com.example.mediahub.ui.theme.ChannelTabs
 import com.example.mediahub.ui.theme.MediaHubTheme
+import com.example.mediahub.ui.theme.SearchBar
 import com.example.mediahub.ui.theme.MediaCard
 import com.example.mediahub.ui.theme.SectionHeader
 import com.example.mediahub.ui.theme.StatusLine
@@ -330,6 +334,16 @@ fun MainScreen(
     val epgVersion = remember { mutableStateOf(0) }
 
     Scaffold(
+        bottomBar = {
+            AppBottomBar(current = AppTab.LIVE, onSelect = { tab ->
+                when (tab) {
+                    AppTab.LIVE -> Unit
+                    AppTab.VOD -> onOpenVod()
+                    AppTab.SETTINGS -> onOpenSettings()
+                    AppTab.HOME -> Unit  // 首页即当前直播页
+                }
+            })
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -369,6 +383,38 @@ fun MainScreen(
                 .padding(top = 4.dp)
                 .fillMaxSize()
         ) {
+            // 影视仓式顶部搜索条 + 频道分组 Tab
+            SearchBar(
+                hint = "搜索频道 / 节目",
+                onClick = { Log.i(MainActivity.TAG, "[CHECK] live search tapped") },
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            ChannelTabs(
+                items = listOf("全部", "央视", "卫视", "地方", "影视"),
+                selectedIndex = 0,
+                onSelect = { idx ->
+                    val filter = listOf("全部", "央视", "卫视", "地方", "影视")[idx]
+                    Log.i(MainActivity.TAG, "[CHECK] live group filter: $filter")
+                    // 频道列表按分组过滤
+                    val filtered = if (filter == "全部") {
+                        initialChannels
+                    } else {
+                        initialChannels.filter { ch ->
+                            when (filter) {
+                                "央视" -> ch.name.contains("CCTV", ignoreCase = true)
+                                "卫视" -> ch.group.contains("卫视") || ch.name.contains("卫视")
+                                "地方" -> ch.group.contains("地方") || ch.group.contains("本地")
+                                "影视" -> ch.group.contains("影视") || ch.name.contains("电影")
+                                else -> true
+                            }
+                        }
+                    }
+                    channels.value = filtered
+                    filtered.firstOrNull()?.let { selected.value = it }
+                },
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+
             // 继续观看：杀进程重进也能捡回上次看到哪儿，不用自己翻回那一集
             resume?.let { record ->
                 MediaCard(
@@ -640,39 +686,6 @@ fun MainScreen(
                         Text("▶ 播放 ${channel.name}", style = MaterialTheme.typography.labelLarge)
                     }
 
-                    // 二级入口放在底部。三个按钮收成两个：线路与直播源本质都是「配置」，
-                    // 分散在首页只会让用户以为要在三处分别设置同一份源（见 SettingsActivity 注释）。
-                    // 这台 MI6 的手势区从 y≈1800 开始，按钮压在里面会「点十次中三次」。
-                    // 用 Row 之后的 Spacer 占位把它顶上来：改 Row 自己的 padding 不生效
-                    // （Row 高度变了，但它在 Column 末尾仍然贴底，按钮位置一格没动）。
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        Modifier.fillMaxWidth().navigationBarsPadding(),
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
-                    ) {
-                        // 两个都是次级入口，用同款描边按钮：主操作（播放）已经占了实心琥珀色，
-                        // 这里再放一个实心会让「哪个是主要动作」变得含糊。
-                        // 前缀用纯符号不用彩色 emoji：emoji 自带配色，在深色 UI 里又亮又杂，
-                        // 还会和后面的中文挤成两种字号。
-                        OutlinedButton(
-                            onClick = onOpenVod,
-                            modifier = Modifier.weight(1f),
-                            shape = MaterialTheme.shapes.medium,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 11.dp),
-                        ) {
-                            Text("▦ 点播", style = MaterialTheme.typography.labelLarge)
-                        }
-                        OutlinedButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.weight(1f),
-                            shape = MaterialTheme.shapes.medium,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 11.dp),
-                        ) {
-                            Text("⚙ 设置", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                    // 手势避让：把两个入口抬到 y≈1740，离开系统底部手势区
-                    Spacer(Modifier.height(28.dp))
                 }
             }
         }

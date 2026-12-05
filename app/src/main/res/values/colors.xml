@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 与 ui/theme/Color.kt 的 Background 同值；XML 侧拿不到 Compose 的颜色对象，只能各存一份 -->
-    <color name="mediahub_window_background">#0D0F14</color>
+    <color name="mediahub_window_background">#F5F6F8</color>
 </resources>

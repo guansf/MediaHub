@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 
@@ -60,8 +63,12 @@ import com.example.mediahub.core.vod.SearchOutcome
 import com.example.mediahub.core.vod.VodCategory
 import com.example.mediahub.core.vod.VodDetail
 import com.example.mediahub.core.vod.VodPage
+import com.example.mediahub.ui.theme.AppTab
+import com.example.mediahub.ui.theme.AppBottomBar
 import com.example.mediahub.ui.theme.EmptyState
+import com.example.mediahub.ui.theme.PosterCard
 import com.example.mediahub.ui.theme.MediaCard
+import com.example.mediahub.ui.theme.MediaHubColors
 import com.example.mediahub.ui.theme.MediaHubTheme
 import com.example.mediahub.ui.theme.SectionHeader
 import com.example.mediahub.ui.theme.StatusLine
@@ -198,6 +205,8 @@ class VodActivity : ComponentActivity() {
                         startActivity(SettingsActivity.intent(this))
                     },
                     onLoadDynamic = { kind -> loadDynamic(kind) },
+                    onOpenHome = { startActivity(Intent(this@VodActivity, MainActivity::class.java)) },
+                    onOpenLive = { startActivity(Intent(this@VodActivity, MainActivity::class.java)) },
                 )
             }
         }
@@ -1052,6 +1061,8 @@ fun VodScreen(
     /** 配置源只在设置页改；点播页这一行只是入口。 */
     onOpenSettings: () -> Unit,
     onLoadDynamic: suspend (String) -> String,
+    onOpenHome: () -> Unit = {},
+    onOpenLive: () -> Unit = {},
 ) {
     var keyword by remember { mutableStateOf("") }
     var catalogLoad by remember { mutableStateOf<CatalogLoad?>(null) }
@@ -1180,6 +1191,16 @@ fun VodScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            AppBottomBar(current = AppTab.VOD, onSelect = { tab ->
+                when (tab) {
+                    AppTab.VOD -> Unit
+                    AppTab.HOME -> onOpenHome()
+                    AppTab.LIVE -> onOpenLive()
+                    AppTab.SETTINGS -> onOpenSettings()
+                }
+            })
+        },
         topBar = {
             TopAppBar(
                 // 单行 + 省略：源名长起来（配置里写了很长的名字、或回退到内部站点名）
@@ -1480,64 +1501,41 @@ fun VodScreen(
                         }
                     }
                 } else {
-                    items(shown) { vod ->
-                        val starred = vod.id in favoriteIds
-                        Card(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp)
-                                .clickable { onOpen(vod) },
-                            shape = MaterialTheme.shapes.medium,
-                            colors = androidx.compose.material3.CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            ),
-                            elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    // 影视仓式海报网格：一行 3 张竖版海报，点封面进详情。
+                    // 用 chunked(3) + Row 而不是 LazyVerticalGrid：外层已经是 LazyColumn，
+                    // 嵌套网格会有滚动冲突；分块后仍是同一个列表，分页/收藏视图共用一套状态。
+                    items(shown.chunked(3)) { row ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                Modifier.padding(start = 14.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                                    Text(
-                                        vod.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            row.forEach { vod ->
+                                val starred = vod.id in favoriteIds
+                                Box(Modifier.weight(1f)) {
+                                    PosterCard(
+                                        title = vod.name,
+                                        pic = vod.pic,
+                                        onClick = { onOpen(vod) },
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
-                                    if (vod.category.isNotBlank()) {
-                                        Spacer(Modifier.height(4.dp))
-                                        Tag(vod.category)
-                                    }
-                                    if (vod.desc.isNotBlank()) {
-                                        Spacer(Modifier.height(4.dp))
+                                    // 收藏星标浮在右上角：改成小按钮叠在海报上，
+                                    // 不再占列表的一整列（原来星标按钮把片名挤成两行）
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            val added = onToggleFavorite(vod)
+                                            status = if (added) "已收藏「${vod.name}」" else "已取消收藏「${vod.name}」"
+                                        },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(32.dp),
+                                    ) {
                                         Text(
-                                            vod.desc,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 3,
-                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            if (starred) "★" else "☆",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (starred) MediaHubColors.Accent else Color.White,
                                         )
                                     }
-                                }
-                                // 星标用 TextButton 而不是 IconButton：不引额外图标依赖，
-                                // 点击区仍然够大，也不会把标题挤成省略号。
-                                androidx.compose.material3.TextButton(
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
-                                    onClick = {
-                                        val added = onToggleFavorite(vod)
-                                        status = if (added) "已收藏「${vod.name}」" else "已取消收藏「${vod.name}」"
-                                    },
-                                ) {
-                                    Text(
-                                        if (starred) "★" else "☆",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (starred) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
                                 }
                             }
                         }
@@ -1753,7 +1751,52 @@ fun DetailScreen(
             )
         }
     ) { padding ->
-        Column(Modifier.padding(padding).padding(horizontal = 16.dp).padding(top = 4.dp).fillMaxSize()) {
+        Column(Modifier.padding(padding).padding(horizontal = 16.dp).padding(top = 4.dp).fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+            // 影视仓式详情头图：海报 + 片名 + 视频/讨论/弹幕 Tab。
+            // 讨论与弹幕位保留但明确标注「暂未开放」——你这个 App 没有社区能力，
+            // 摆一个能点的空壳比不放更糟，所以直接灰掉并标注。
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .width(72.dp)
+                        .height(104.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(MediaHubColors.SurfaceMuted),
+                ) {
+                    if (detail.vod.pic.isNotBlank()) {
+                        com.example.mediahub.ui.theme.PosterImage(
+                            url = detail.vod.pic,
+                            contentDescription = detail.vod.name,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(detail.vod.name.take(1), style = MaterialTheme.typography.headlineMedium, color = MediaHubColors.TextTertiary)
+                        }
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(detail.vod.name, style = MaterialTheme.typography.titleLarge, color = MediaHubColors.TextPrimary, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        listOf(detail.vod.year, detail.vod.category).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MediaHubColors.TextSecondary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                        Text("视频", style = MaterialTheme.typography.labelMedium, color = MediaHubColors.Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Text("讨论", style = MaterialTheme.typography.labelMedium, color = MediaHubColors.TextTertiary)
+                        Text("弹幕", style = MaterialTheme.typography.labelMedium, color = MediaHubColors.TextTertiary)
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text("讨论 / 弹幕暂未开放", style = MaterialTheme.typography.labelSmall, color = MediaHubColors.TextTertiary)
+                }
+            }
             // 简介做成一张卡：原来三行裸文字铺在页面上，和下面的选集列表混成一片
             MediaCard {
                 if (detail.vod.desc.isNotBlank()) {

@@ -3,41 +3,42 @@ package com.example.mediahub.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * 深色影院风配色。
+ * 影视仓式浅色配色。
  *
- * 底色压在近黑（不是纯黑）：纯黑 #000 上放卡片，卡片边界只能靠亮度差，久了眼睛累；
- * 留一点蓝灰底，卡片就能用「更亮一级」的表面色区分层级。
+ * 上一版是深色影院风（近黑 + 琥珀），用户看过原型后改为对标影视仓：
+ * 浅灰底 + 橙红强调（#FF5C38）。浅色方案里层级靠「白卡片 + 淡边框 + 轻阴影」，
+ * 不靠亮度差——深色那套 surfaceContainer 阶梯在浅色下会糊成一片。
  *
- * 强调色用琥珀橙：影视 App 的「播放 / 正在看」天然适合暖色，和冷灰底对比度高，
- * 夜里不刺眼。青色只留给次级信息（分类、标签），不与主操作抢。
+ * 橙红只给三类元素：选中 Tab、主按钮、当前状态。片名和正文保持深色，
+ * 避免整屏泛红；海报本身色彩丰富，周围的 UI 必须克制。
  */
 object MediaHubColors {
-    // ── 表面层级：越靠上层越亮，用亮度差代替阴影 ──
-    val Background = Color(0xFF0D0F14)
-    val Surface = Color(0xFF151821)
-    val SurfaceElevated = Color(0xFF1C202B)
-    val SurfaceHighest = Color(0xFF252A37)
-    val Outline = Color(0xFF2C3242)
-    val OutlineStrong = Color(0xFF3A4256)
+    // ── 背景与表面 ──
+    val Background = Color(0xFFF5F6F8)
+    val Surface = Color(0xFFFFFFFF)
+    val SurfaceElevated = Color(0xFFFFFFFF)
+    val SurfaceMuted = Color(0xFFF0F2F6)
+    val Outline = Color(0xFFE8EBF0)
+    val OutlineStrong = Color(0xFFD8DDE6)
 
     // ── 文字 ──
-    val TextPrimary = Color(0xFFECEFF4)
-    val TextSecondary = Color(0xFFA3ACBD)
-    val TextTertiary = Color(0xFF6C7589)
+    val TextPrimary = Color(0xFF1B1F2A)
+    val TextSecondary = Color(0xFF6B7488)
+    val TextTertiary = Color(0xFF9AA3B4)
 
-    // ── 强调色（主操作 / 正在播放 / 选中）──
-    val Accent = Color(0xFFFFA726)
-    val AccentPressed = Color(0xFFF08C00)
-    val AccentContainer = Color(0xFF3A2A12)
-    val OnAccent = Color(0xFF1A1206)
+    // ── 强调色（橙红）：选中 / 主操作 / 当前 ──
+    val Accent = Color(0xFFFF5C38)
+    val AccentPressed = Color(0xFFE64A29)
+    val AccentContainer = Color(0xFFFFEDE8)
+    val OnAccent = Color(0xFFFFFFFF)
 
-    // ── 次级色（分类、标签、辅助信息）──
-    val Cyan = Color(0xFF4DD0E1)
-    val CyanContainer = Color(0xFF12323A)
+    // ── 播放器（详情页内的深色区域，独立于全局浅色主题）──
+    val PlayerBackground = Color(0xFF1B1533)
+    val PlayerText = Color(0xFFEAE6F5)
 
     // ── 语义色 ──
-    val Error = Color(0xFFFF6B6B)
-    val ErrorContainer = Color(0xFF3A1719)
-    val Success = Color(0xFF66BB6A)
-    val SuccessContainer = Color(0xFF16301C)
+    val Error = Color(0xFFD93025)
+    val ErrorContainer = Color(0xFFFDECEA)
+    val Success = Color(0xFF2E9E6B)
+    val SuccessContainer = Color(0xFFE8F6EF)
 }
