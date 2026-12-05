@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -33,10 +34,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.example.mediahub.ui.theme.MediaHubTheme
+import com.example.mediahub.ui.theme.MediaCard
+import com.example.mediahub.ui.theme.SectionHeader
+import com.example.mediahub.ui.theme.StatusLine
+import com.example.mediahub.ui.theme.StatusTone
+import com.example.mediahub.ui.theme.Tag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,7 +85,7 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            MaterialTheme {
+            MediaHubTheme {
                 SettingsScreen(
                     version = version.value,
                     vodMsg = vodMsg.value,
@@ -226,7 +234,21 @@ fun SettingsScreen(
     val liveCustom = remember(version) { liveStore.hasCustom() }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("MediaHub · 设置") }) }
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        "MediaHub · 设置",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                },
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            )
+        },
     ) { padding ->
         // 用 LazyColumn 而不是 Column + verticalScroll：内容本来就长过一屏，
         // 而且点播页/首页的列表都是这套滚动实现，同一套手势行为更不容易出意外。
@@ -248,12 +270,13 @@ fun SettingsScreen(
                     Text(
                         "当前：${sourceTitle.ifBlank { if (configUrl.isBlank()) "内置演示片单" else "未命名配置" }}",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (configUrl.isNotBlank()) {
                         Text(
                             configUrl,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -265,22 +288,31 @@ fun SettingsScreen(
                         label = { Text("配置地址") },
                         placeholder = { Text("http://www.饭太硬.net/tv") },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = vodName,
                         onValueChange = { vodName = it },
                         label = { Text("显示名称（可留空，按地址自动识别）") },
                         placeholder = { Text("例如：饭太硬") },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Button(onClick = { onLoadVod(vodUrl, vodName) }, enabled = busy.isEmpty()) {
-                            Text(if (busy == "vod") "加载中…" else "加载配置源")
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { onLoadVod(vodUrl, vodName) },
+                            enabled = busy.isEmpty(),
+                            shape = MaterialTheme.shapes.medium,
+                        ) {
+                            Text(if (busy == "vod") "加载中…" else "加载配置源", style = MaterialTheme.typography.labelLarge)
                         }
-                        Spacer(Modifier.padding(horizontal = 6.dp))
                         OutlinedButton(
                             onClick = {
                                 onClearVod()
@@ -288,8 +320,9 @@ fun SettingsScreen(
                                 vodName = ""
                             },
                             enabled = busy.isEmpty(),
+                            shape = MaterialTheme.shapes.medium,
                         ) {
-                            Text("清除")
+                            Text("清除", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     MessageLine(vodMsg)
@@ -306,12 +339,13 @@ fun SettingsScreen(
                     Text(
                         "当前：${if (liveCustom) "自定义订阅" else "内置演示频道"}",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (liveCustom) {
                         Text(
                             liveStore.url(),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -323,22 +357,30 @@ fun SettingsScreen(
                         label = { Text("订阅地址") },
                         placeholder = { Text("http://example.com/list.m3u") },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Button(onClick = { onLoadLive(liveUrl) }, enabled = busy.isEmpty()) {
-                            Text(if (busy == "live") "加载中…" else "加载并应用")
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { onLoadLive(liveUrl) },
+                            enabled = busy.isEmpty(),
+                            shape = MaterialTheme.shapes.medium,
+                        ) {
+                            Text(if (busy == "live") "加载中…" else "加载并应用", style = MaterialTheme.typography.labelLarge)
                         }
-                        Spacer(Modifier.padding(horizontal = 6.dp))
                         OutlinedButton(
                             onClick = {
                                 onClearLive()
                                 liveUrl = ""
                             },
                             enabled = busy.isEmpty(),
+                            shape = MaterialTheme.shapes.medium,
                         ) {
-                            Text("清除")
+                            Text("清除", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     MessageLine(liveMsg)
@@ -355,35 +397,58 @@ fun SettingsScreen(
                     Text(
                         "当前生效：$active",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF1565C0),
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     lines.forEachIndexed { index, (name, url) ->
+                        val isActive = name == active
+                        // 当前线路整行高亮：原来只把名字染蓝，行数一多就找不到「现在用的是哪条」
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp),
+                                .clip(MaterialTheme.shapes.small)
+                                .background(
+                                    if (isActive) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        androidx.compose.ui.graphics.Color.Transparent
+                                    },
+                                )
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    "$name${if (name == active) "  [当前]" else ""}",
+                                    name,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = if (name == active) Color(0xFF1565C0) else Color.Unspecified,
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     url,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.Gray,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            TextButton(
-                                onClick = { onSwitchLine(index) },
-                                enabled = busy.isEmpty() && name != active,
-                            ) {
-                                Text(if (busy == "line") "…" else "切换", style = MaterialTheme.typography.bodySmall)
+                            if (isActive) {
+                                Tag("当前", color = MaterialTheme.colorScheme.primary)
+                            } else {
+                                TextButton(
+                                    onClick = { onSwitchLine(index) },
+                                    enabled = busy.isEmpty(),
+                                ) {
+                                    Text(
+                                        if (busy == "line") "…" else "切换",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
                             }
                         }
                     }
@@ -392,10 +457,9 @@ fun SettingsScreen(
             }
 
             item {
-                Text(
+                StatusLine(
                     "两套源彼此独立：改点播源不会动首页频道，改直播源也不会动片单。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
         }
@@ -408,24 +472,29 @@ private fun SectionCard(
     hint: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-            Spacer(Modifier.height(10.dp))
-            content()
-        }
+    MediaCard {
+        SectionHeader(title = title)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            hint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        content()
     }
 }
 
 @Composable
 private fun MessageLine(message: String) {
     if (message.isBlank()) return
-    Spacer(Modifier.height(6.dp))
-    Text(
+    Spacer(Modifier.height(8.dp))
+    StatusLine(
         message,
-        style = MaterialTheme.typography.bodySmall,
-        color = if (message.contains("失败")) Color(0xFFC62828) else Color(0xFF2E7D32),
+        tone = when {
+            message.contains("失败") -> StatusTone.Error
+            message.startsWith("已") -> StatusTone.Success
+            else -> StatusTone.Accent
+        },
     )
 }

@@ -115,7 +115,7 @@ fun ChannelDetailDialog(
                     Text(
                         text = "该频道当日暂无节目单",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.Gray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 16.dp),
                     )
                 } else {

@@ -6,10 +6,12 @@ import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +53,12 @@ import com.example.mediahub.core.live.PlaylistParser
 import com.example.mediahub.core.live.ProgramDetailBuilder
 import com.example.mediahub.core.live.RemoteChannelInput
 import com.example.mediahub.core.model.Channel
+import com.example.mediahub.ui.theme.MediaHubTheme
+import com.example.mediahub.ui.theme.MediaCard
+import com.example.mediahub.ui.theme.SectionHeader
+import com.example.mediahub.ui.theme.StatusLine
+import com.example.mediahub.ui.theme.StatusTone
+import com.example.mediahub.ui.theme.Tag
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,7 +137,7 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            MaterialTheme {
+            MediaHubTheme {
                 MainScreen(
                     initialChannels = channels,
                     initialSelectedId = restored?.id,
@@ -323,79 +333,164 @@ fun MainScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = "MediaHub · 直播",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        // 琥珀色小方块作品牌锚点，替代之前没有标识的纯文字标题
+                        Box(
+                            Modifier
+                                .width(8.dp)
+                                .height(8.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "MediaHub",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Tag("直播")
+                    }
                 },
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
             )
-        }
+        },
+        containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         Column(
             Modifier
                 .padding(padding)
-                .padding(16.dp)
+                .padding(horizontal = 16.dp)
+                .padding(top = 4.dp)
                 .fillMaxSize()
         ) {
             // 继续观看：杀进程重进也能捡回上次看到哪儿，不用自己翻回那一集
             resume?.let { record ->
-                Card(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clickable { onResumePlay(record) }
+                MediaCard(
+                    modifier = Modifier.padding(bottom = 10.dp),
+                    highlighted = true,
+                    onClick = { onResumePlay(record) },
                 ) {
-                    Row(
-                        Modifier.padding(12.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "继续观看：${record.title}",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = Color(0xFF1565C0),
+                                "继续观看",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                record.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 recordSubtitle(record),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Text(
-                            if (record.kind == WatchKind.LIVE) "▶ 播放" else "▶ 续播",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Spacer(Modifier.width(10.dp))
+                        Button(
+                            onClick = { onResumePlay(record) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                horizontal = 14.dp,
+                                vertical = 8.dp,
+                            ),
+                        ) {
+                            Text(
+                                if (record.kind == WatchKind.LIVE) "▶ 播放" else "▶ 续播",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
                 }
             }
 
-            Text("频道列表 (${channels.value.size})", style = MaterialTheme.typography.titleMedium)
+            SectionHeader(
+                title = "频道列表",
+                trailing = "${channels.value.size} 个",
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
 
             if (digitHint.value.isNotEmpty()) {
-                Text("遥控器：${digitHint.value}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF1565C0))
+                StatusLine(
+                    "遥控器：${digitHint.value}",
+                    tone = StatusTone.Accent,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
             }
             LazyColumn(Modifier.weight(1f), state = listState) {
                 items(channels.value) { channel ->
                     val requester = focusRequesters.getOrPut(channel.id) { FocusRequester() }
+                    val isSelected = channel == selected.value
                     Card(
                         Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 3.dp)
                             .clickable { openDetail(channel, "tap") }
                             .focusRequester(requester)
                             .onFocusChanged { if (it.isFocused) selected.value = channel }
-                            .focusable(true)
+                            .focusable(true),
+                        shape = MaterialTheme.shapes.medium,
+                        colors = androidx.compose.material3.CardDefaults.cardColors(
+                            // 选中态用容器色高亮 + 左侧色条，比整行换字色更不刺眼
+                            containerColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                        ),
+                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 0.dp),
                     ) {
-                        Row(Modifier.padding(14.dp)) {
-                            Text(
-                                text = "${channel.name}  [${channel.group}]",
-                                modifier = Modifier.weight(1f),
-                                color = if (channel == selected.value) Color(0xFF1565C0) else Color.Unspecified,
-                                style = MaterialTheme.typography.bodyLarge,
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            // 选中指示条：遥控器/触摸下「当前在哪个频道」一眼可见
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .height(20.dp)
+                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary
+                                        else androidx.compose.ui.graphics.Color.Transparent,
+                                    ),
                             )
-                            Text("▶")
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = channel.name,
+                                modifier = Modifier.weight(1f),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (channel.group.isNotBlank()) {
+                                Tag(channel.group)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "▶",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
                     }
                 }
@@ -407,10 +502,13 @@ fun MainScreen(
             // 横屏 1080p 只有 360dp 高，「节目单 160dp + 两行按钮」会把频道列表压成 0 高、
             // 把最后一行「点播」整行挤出屏幕（曾实测点不到）。给它 weight 让位给频道列表，
             // 内部再滚动，任何机型的入口都不会不可达。
+            //
+            // 比例从 1:1 改成 5:4：等分时节目单标题正好卡在可视区上沿被切一半
+            // （截图里能看到「节目单 · CCTV8」只露出下半截），列表多让一点给它。
             selected.value?.let { channel ->
                 Column(
                     Modifier
-                        .weight(1f)
+                        .weight(1.25f)
                         .verticalScroll(rememberScrollState())
                 ) {
                     val programs = remember(epgVersion.value, channel.name, dayOffset.value) {
@@ -426,11 +524,10 @@ fun MainScreen(
 
                     // 标题独占一行并锁单行：右侧三个日期按钮会吃掉约 180dp，
                     // 挤在同一行时「节目单 · CCTV1综合 (5)」会被折成两行。
-                    Text(
-                        text = "节目单 · ${channel.name} (${programs.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    SectionHeader(
+                        title = "节目单 · ${channel.name}",
+                        trailing = "${programs.size} 条",
+                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                     )
 
                     Row(
@@ -443,51 +540,90 @@ fun MainScreen(
                                 1 -> "明天"
                                 else -> "后天"
                             }
-                            TextButton(
-                                onClick = {
-                                    dayOffset.value = offset
-                                    Log.i(MainActivity.TAG, "[CHECK] epg day switch: $label offset=$offset")
-                                },
-                                modifier = Modifier.padding(start = 2.dp),
+                            val active = dayOffset.value == offset
+                            // 选中的日期做成实心胶囊：原来只靠「●」前缀区分，
+                            // 深色底上那个小圆点几乎看不见，等于没有选中态。
+                            Box(
+                                Modifier
+                                    .padding(end = 6.dp)
+                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (active) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                    )
+                                    .clickable {
+                                        dayOffset.value = offset
+                                        Log.i(MainActivity.TAG, "[CHECK] epg day switch: $label offset=$offset")
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
                             ) {
                                 Text(
-                                    if (dayOffset.value == offset) "●$label" else label,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
                         }
                         // 排期覆盖信息挪到日期按钮同一行右侧，省掉一整行高度
                         Text(
-                            text = "覆盖：" + epg.availableDays().joinToString("/").ifEmpty { "无" },
+                            text = "覆盖 " + epg.availableDays().joinToString("/").ifEmpty { "无" },
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    Spacer(Modifier.height(4.dp))
                     Column {
                         if (programs.isEmpty()) {
-                            Text("该频道当日暂无节目单", color = Color.Gray)
+                            StatusLine("该频道当日暂无节目单")
                         } else {
                             programs.take(8).forEach { program ->
                                 val now = System.currentTimeMillis()
                                 val isLive = dayOffset.value == 0 && now in program.start until program.end
-                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                ) {
                                     Text(
-                                        "${timeFormat.format(Date(program.start))}  ${program.title}${if (isLive) "  [直播中]" else ""}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.weight(1f).padding(vertical = 3.dp),
+                                        timeFormat.format(Date(program.start)),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        program.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isLive) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isLive) {
+                                        Tag("直播中", color = MaterialTheme.colorScheme.primary)
+                                    }
                                     if (com.example.mediahub.core.live.CatchupResolver.canCatchup(
                                             channel.primaryUrl, channel.catchup, program.end,
                                         )
                                     ) {
-                                        Button(
+                                        androidx.compose.material3.OutlinedButton(
                                             onClick = { onCatchup(channel, program) },
-                                            modifier = Modifier.padding(start = 8.dp),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                                horizontal = 10.dp,
+                                                vertical = 4.dp,
+                                            ),
+                                            modifier = Modifier.padding(start = 6.dp),
                                         ) {
-                                            Text("回看", style = MaterialTheme.typography.bodySmall)
+                                            Text("回看", style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
@@ -495,11 +631,13 @@ fun MainScreen(
                         }
                     }
 
+                    Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = { onPlay(channel) },
                         modifier = Modifier.fillMaxWidth(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
                     ) {
-                        Text("播放", style = MaterialTheme.typography.bodyMedium)
+                        Text("▶ 播放 ${channel.name}", style = MaterialTheme.typography.labelLarge)
                     }
 
                     // 二级入口放在底部。三个按钮收成两个：线路与直播源本质都是「配置」，
@@ -507,20 +645,30 @@ fun MainScreen(
                     // 这台 MI6 的手势区从 y≈1800 开始，按钮压在里面会「点十次中三次」。
                     // 用 Row 之后的 Spacer 占位把它顶上来：改 Row 自己的 padding 不生效
                     // （Row 高度变了，但它在 Column 末尾仍然贴底，按钮位置一格没动）。
-                    Spacer(Modifier.height(6.dp))
-                    Row(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().navigationBarsPadding(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                    ) {
+                        // 两个都是次级入口，用同款描边按钮：主操作（播放）已经占了实心琥珀色，
+                        // 这里再放一个实心会让「哪个是主要动作」变得含糊。
+                        // 前缀用纯符号不用彩色 emoji：emoji 自带配色，在深色 UI 里又亮又杂，
+                        // 还会和后面的中文挤成两种字号。
                         OutlinedButton(
                             onClick = onOpenVod,
                             modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 11.dp),
                         ) {
-                            Text("点播", style = MaterialTheme.typography.bodyMedium)
+                            Text("▦ 点播", style = MaterialTheme.typography.labelLarge)
                         }
-                        Spacer(Modifier.padding(horizontal = 6.dp))
                         OutlinedButton(
                             onClick = onOpenSettings,
                             modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 11.dp),
                         ) {
-                            Text("设置", style = MaterialTheme.typography.bodyMedium)
+                            Text("⚙ 设置", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     // 手势避让：把两个入口抬到 y≈1740，离开系统底部手势区

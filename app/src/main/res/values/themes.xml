@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.MediaHub" parent="android:Theme.Material.Light.NoActionBar" />
+    <!--
+      窗口底色必须是深色：Compose 页面是深色影院风，若窗口仍是浅色，
+      冷启动时在 Compose 首帧画出之前会闪一屏白底，比界面本身更刺眼。
+      状态栏/导航栏同色，避免顶部出现一条与内容无关的亮带。
+    -->
+    <style name="Theme.MediaHub" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/mediahub_window_background</item>
+        <item name="android:statusBarColor">@color/mediahub_window_background</item>
+        <item name="android:navigationBarColor">@color/mediahub_window_background</item>
+    </style>
 </resources>
