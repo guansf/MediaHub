@@ -55,6 +55,8 @@ import com.example.mediahub.core.model.Vod
 
 import com.example.mediahub.core.player.CandidateCodec
 import com.example.mediahub.core.player.PlayCandidate
+import com.example.mediahub.core.player.PlaylistBuilder
+import com.example.mediahub.core.player.PlaylistCodec
 import com.example.mediahub.core.player.Quality
 import com.example.mediahub.core.vod.CatalogCache
 import com.example.mediahub.core.vod.CatalogLoad
@@ -163,6 +165,16 @@ class VodActivity : ComponentActivity() {
         // 用指定地址加载点播源，等价于在界面上「改」地址再点「加载配置源」。
         // 存在的理由：中文域名没法用 `adb shell input text` 输入，而这个入口能拿到
         // adb 传进来的 UTF-8 参数，验证的正是「用户手填中文地址」这条真实路径。
+        // 首页点海报进详情：直接带 vod_id 过来，避免让用户再搜一遍片名。
+        // 这里只传 id 不传详情对象：详情数据必须走当前源的 spider，传对象会跨源串数据。
+        intent.getStringExtra("vodDetailId")?.takeIf { it.isNotBlank() }?.let { vodId ->
+            Log.i(TAG, "[CHECK] vod detail requested from intent id=$vodId")
+            lifecycleScope.launch {
+                AppState.awaitRestore()
+                openDetailById(vodId)
+            }
+        }
+
         val presetUrl = intent.getStringExtra("vodSourceUrl")
         if (!presetUrl.isNullOrBlank() && savedInstanceState == null) {
             Log.i(TAG, "[CHECK] vod source preset via intent url=$presetUrl")
@@ -205,8 +217,8 @@ class VodActivity : ComponentActivity() {
                         startActivity(SettingsActivity.intent(this))
                     },
                     onLoadDynamic = { kind -> loadDynamic(kind) },
-                    onOpenHome = { startActivity(Intent(this@VodActivity, MainActivity::class.java)) },
-                    onOpenLive = { startActivity(Intent(this@VodActivity, MainActivity::class.java)) },
+                    onOpenHome = { openTab(HomeActivity::class.java) },
+                    onOpenLive = { openTab(MainActivity::class.java) },
                 )
             }
         }
@@ -930,29 +942,40 @@ class VodActivity : ComponentActivity() {
         }
     }
 
+    /** 片单点条目：已知 Vod，直接进详情。 */
     private fun openDetail(vod: Vod) {
-        lifecycleScope.launch {
-            val detail = withContext(Dispatchers.IO) {
-                try {
-                    spider.detailContent(vod.id)
-                } catch (e: Exception) {
-                    Log.e(TAG, "[CHECK] vod detail failed: ${e.message}")
-                    null
-                }
+        lifecycleScope.launch { openDetailById(vod.id, vod.name) }
+    }
+
+    /**
+     * 按 id 取详情并渲染。首页/搜索结果可能只带 id；详情一律重新问当前 spider，
+     * 这样换源之后点旧条目不会拿上一站的详情串数据。
+     */
+    private suspend fun openDetailById(vodId: String, fallbackName: String = "") {
+        val detail = withContext(Dispatchers.IO) {
+            try {
+                spider.detailContent(vodId)
+            } catch (e: Exception) {
+                Log.e(TAG, "[CHECK] vod detail failed id=$vodId: ${e.message}")
+                null
             }
-            if (detail == null) {
-                Log.e(TAG, "[CHECK] vod detail null for ${vod.id}")
-                return@launch
-            }
-            Log.i(TAG, "[CHECK] vod detail=${vod.name} lines=${detail.lines.size} episodes=${detail.lines.sumOf { it.episodes.size }}")
-            setContent {
-                MediaHubTheme {
-                    DetailScreen(
-                        detail = detail,
-                        isFavorite = favStore.isFavorite(AppState.siteKey(), detail.vod.id),
-                        onToggleFavorite = { toggleFavorite(detail.vod) },
-                    ) { episodeIndex -> playEpisode(detail, episodeIndex) }
-                }
+        }
+        if (detail == null) {
+            Log.e(TAG, "[CHECK] vod detail null for id=$vodId fallback=$fallbackName")
+            return
+        }
+        Log.i(
+            TAG,
+            "[CHECK] vod detail=${detail.vod.name} lines=${detail.lines.size} " +
+                "episodes=${detail.lines.sumOf { it.episodes.size }}",
+        )
+        setContent {
+            MediaHubTheme {
+                DetailScreen(
+                    detail = detail,
+                    isFavorite = favStore.isFavorite(AppState.siteKey(), detail.vod.id),
+                    onToggleFavorite = { toggleFavorite(detail.vod) },
+                ) { episodeIndex -> playEpisode(detail, episodeIndex) }
             }
         }
     }
@@ -1018,6 +1041,15 @@ class VodActivity : ComponentActivity() {
                 putExtra("kind", "VOD")
                 putExtra("parseMode", candidates.first().parseMode.name)
                 putExtra("parseVia", candidates.first().via)
+                // 剧集清单 + 当前集索引：播放器播完这一集后要自己解析并接下一集，
+                // 那一刻详情页可能已经销毁，所以骨架必须跟着请求一起走。
+                // 清单结构由 core 的 PlaylistBuilder 统一生成，首页补清单用的是同一份逻辑。
+                putExtra("playlist", PlaylistCodec.encode(PlaylistBuilder.from(detail)))
+                putExtra("episodeIndex", episodeIndex)
+                // 站点 id 只用于观看记录：首页「继续观看」靠它回来重新拉详情补清单
+                putExtra("vodId", detail.vod.id)
+                // 海报随播放请求落盘：首页「继续观看」不用再靠剧名去片单里猜
+                putExtra("pic", detail.vod.pic)
             })
         }
     }

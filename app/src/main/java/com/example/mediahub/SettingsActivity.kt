@@ -111,9 +111,9 @@ class SettingsActivity : ComponentActivity() {
                         version.value += 1
                     },
                     onSwitchLine = { index -> lifecycleScope.launch { switchLine(index) } },
-                    onOpenHome = { startActivity(android.content.Intent(this@SettingsActivity, MainActivity::class.java)) },
-                    onOpenLive = { startActivity(android.content.Intent(this@SettingsActivity, MainActivity::class.java)) },
-                    onOpenVod = { startActivity(android.content.Intent(this@SettingsActivity, VodActivity::class.java)) },
+                    onOpenHome = { openTab(HomeActivity::class.java) },
+                    onOpenLive = { openTab(MainActivity::class.java) },
+                    onOpenVod = { openTab(VodActivity::class.java) },
                 )
             }
         }
@@ -206,7 +206,9 @@ class SettingsActivity : ComponentActivity() {
         const val TAG = "MediaHub"
 
         fun intent(context: android.content.Context): Intent =
+            // 同一处 Tab 跳转语义：复用已有设置页，不重建（否则每点一次都从头加载配置）
             Intent(context, SettingsActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
     }
 }
 
@@ -248,7 +250,8 @@ fun SettingsScreen(
             AppBottomBar(current = AppTab.SETTINGS, onSelect = { tab ->
                 when (tab) {
                     AppTab.SETTINGS -> Unit
-                    AppTab.HOME, AppTab.LIVE -> onOpenHome()
+                    AppTab.HOME -> onOpenHome()
+                    AppTab.LIVE -> onOpenLive()
                     AppTab.VOD -> onOpenVod()
                 }
             })

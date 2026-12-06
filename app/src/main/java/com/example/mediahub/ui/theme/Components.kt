@@ -4,11 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -25,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -236,7 +239,9 @@ fun OutlinedBox(
 /** 底部四个一级入口。三个 Activity 共用，点击跳到对应页面。 */
 enum class AppTab(val label: String, val glyph: String) {
     HOME("首页", "⌂"),
-    LIVE("直播", "▤"),
+    // 这一页是直播电视，菜单名直接叫「电视TV」：
+    // 「直播」容易被理解成「正在直播的内容」，和点播页里的直播分类混在一起
+    LIVE("电视TV", "▤"),
     VOD("点播", "▦"),
     SETTINGS("设置", "◉"),
 }
@@ -398,6 +403,9 @@ fun PosterCard(
     val fallback = fallbackColors[title.hashCode().let { if (it == Int.MIN_VALUE) 0 else it % fallbackColors.size }.let { if (it < 0) -it else it }]
     Box(
         modifier = modifier
+            // 固定 3:4：光给宽度的话，高度由图片自身比例决定，横图就矮一截、
+            // 底部留白，同一行里一眼就能看出大小不一。
+            .aspectRatio(3f / 4f)
             .clip(RoundedCornerShape(7.dp))
             .background(fallback)
             .clickable(onClick = onClick),
@@ -406,10 +414,11 @@ fun PosterCard(
             PosterImage(
                 url = pic,
                 contentDescription = title,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
             )
         } else {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = title.take(1),
                     style = MaterialTheme.typography.headlineMedium,

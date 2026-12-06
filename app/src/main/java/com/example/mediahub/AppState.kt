@@ -358,22 +358,37 @@ object AppState {
     fun clearJarCache(context: android.content.Context): Int =
         JarCacheStore.forContext(context).clearAll()
 
-    /** 启动：加载内置演示源（纯本地，无网络）。 */
-    fun init() {
-        closeDynamic()
-        val repo = ConfigRepository({ url -> MockConfigSource.fetch(url) })
-        val state = repo.load(MockConfigSource.ROOT_URL)
-        mockRepo = repo
-        source = SourceFactory.assemble(state.config, http = null)
-        searchService = SearchService(source.spider)
-        mode = SourceMode.DEMO
-        realConfigUrl = ""
-        sourceTitle = ""
-        applyKeySet(state.config.keySet)
-        android.util.Log.i(
-            "MediaHub",
-            "[CHECK] config loaded kind=${state.kind} lines=${state.lineCount} active=${state.activeLine?.name} sites=${state.config.sites.size} mode=DEMO",
-        )
+    /** 是否已经走过完整初始化。四个一级页都会进 App，不能每进一次就把真源重置成演示源。 */
+    @Volatile
+    private var initialized = false
+
+    /**
+     * 启动：加载内置演示源（纯本地，无网络）。
+     *
+     * 默认幂等：首页、直播、点播、设置都可能各自触发一次初始化；真源已经恢复后再
+     * `init()` 一次会把 source 打回演示源，表现为「换个 Tab 片单就没了」。
+     * 显式 [force] 只给「清除配置源，回到演示源」这种真要重置的入口用。
+     */
+    fun init(force: Boolean = false) {
+        if (initialized && !force) return
+        synchronized(this) {
+            if (initialized && !force) return
+            closeDynamic()
+            val repo = ConfigRepository({ url -> MockConfigSource.fetch(url) })
+            val state = repo.load(MockConfigSource.ROOT_URL)
+            mockRepo = repo
+            source = SourceFactory.assemble(state.config, http = null)
+            searchService = SearchService(source.spider)
+            mode = SourceMode.DEMO
+            realConfigUrl = ""
+            sourceTitle = ""
+            applyKeySet(state.config.keySet)
+            initialized = true
+            android.util.Log.i(
+                "MediaHub",
+                "[CHECK] config loaded kind=${state.kind} lines=${state.lineCount} active=${state.activeLine?.name} sites=${state.config.sites.size} mode=DEMO",
+            )
+        }
     }
 
     /** 当前配置下发的密钥集合；换配置后密钥环要重建，否则新钥不生效、撤销也不生效。 */
@@ -724,7 +739,7 @@ object AppState {
 
     /** 切回演示源。 */
     fun switchToDemo() {
-        init()
+        init(force = true)
         android.util.Log.i("MediaHub", "[CHECK] source switched back to DEMO")
     }
 
@@ -813,7 +828,7 @@ object AppState {
      */
     private fun fallbackToDemo(reason: String, cause: Throwable): IllegalStateException {
         SpiderNetBridge.installAll(null)
-        runCatching { init() }
+        runCatching { init(force = true) }
         android.util.Log.e("MediaHub", "[CHECK] dynamic source failed: $reason，已回退演示源")
         return IllegalStateException(reason, cause)
     }

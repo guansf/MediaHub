@@ -7,6 +7,11 @@ import android.util.Log
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.example.mediahub.core.player.EpisodeRef
+import com.example.mediahub.core.player.PlayCandidate
+import com.example.mediahub.core.player.Quality
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 后台播放服务。
@@ -30,7 +35,16 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        engine = PlaybackEngine(this)
+        engine = PlaybackEngine(
+            context = this,
+            episodeResolver = { episode -> resolveEpisode(episode) },
+            // 没有清单时（首页续播/补清单失败）的兜底：按标题把整部剧的清单找回来
+            playlistResolver = { title ->
+                withContext(Dispatchers.IO) {
+                    PlaylistRecovery.resolve(AppState.source.spider, title)
+                }
+            },
+        )
         // 先把播放器建出来：MediaSession.Builder 要求一个非空 Player
         engine.prepare()
         val exo: ExoPlayer = requireNotNull(engine.player) { "player not prepared" }
@@ -48,6 +62,45 @@ class PlaybackService : MediaSessionService() {
                 "sdk=${Build.VERSION.SDK_INT}",
         )
     }
+
+    /**
+     * 解析某一集的候选地址，供自动连播使用。
+     *
+     * 和详情页点集时走的是同一条链路（playerContent → 解析分发），
+     * 区别只是「谁在什么时候发起」：这里由播放器在上一集播完时发起。
+     * 每条线路独立 try/catch：一条解析失败不影响其它线路，全部失败返回空列表，
+     * 由引擎提示「没有可播放地址」，而不是抛到服务里把播放打断。
+     */
+    private suspend fun resolveEpisode(episode: EpisodeRef): List<PlayCandidate> =
+        withContext(Dispatchers.IO) {
+            val spider = AppState.source.spider
+            val dispatcher = AppState.source.dispatcher
+            episode.lines.mapNotNull { line ->
+                runCatching {
+                    val content = spider.playerContent(line.flag, line.url)
+                    val result = dispatcher.dispatch(content, line.flag)
+                    Log.i(
+                        PlayerActivity.TAG,
+                        "[CHECK] auto next line=${line.flag} ep=${episode.name} " +
+                            "mode=${result.mode} via=${result.via} url=${result.url}",
+                    )
+                    PlayCandidate(
+                        title = episode.name,
+                        url = result.url,
+                        lineFlag = line.flag,
+                        headers = result.headers,
+                        parseMode = result.mode,
+                        via = result.via,
+                        quality = Quality.detect(line.flag),
+                    )
+                }.onFailure {
+                    Log.e(
+                        PlayerActivity.TAG,
+                        "[CHECK] auto next line=${line.flag} ep=${episode.name} resolve failed: ${it.message}",
+                    )
+                }.getOrNull()
+            }
+        }
 
     /**
      * 播放请求入口。

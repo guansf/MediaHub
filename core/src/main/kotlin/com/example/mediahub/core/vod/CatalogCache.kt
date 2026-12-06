@@ -7,6 +7,15 @@ import com.example.mediahub.core.model.Vod
 enum class CatalogOrigin { NETWORK, CACHE }
 
 /**
+ * 冷启动秒显用的固定槽位：不按 siteId 区分，专存最后一次成功拉到的片单。
+ *
+ * 按站点分槽的快照要等配置恢复完、算出 siteId 才能读，而冷启动那一下
+ * 配置恢复 + 网络请求能要 20 多秒——用户看到的正是这段空白。
+ * 换源后第一次可能短暂显示旧源内容，但界面会标注缓存时间，比一片空白好。
+ */
+private const val LATEST_SLOT = "__home_latest__"
+
+/**
  * 一次片单加载的结果。
  *
  * 之所以不直接返回 `List<Vod>`：空列表把三件事混成了一件 ——
@@ -123,17 +132,47 @@ class CatalogCache(
     private val store: CatalogStore,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    /** 网络拿到了片单。空结果不落盘：站点偶尔抽风返回空，不该把上一份能用的快照冲掉。 */
+    /**
+     * 网络拿到了片单。空结果不落盘：站点偶尔抽风返回空，不该把上一份能用的快照冲掉。
+     *
+     * 空结果本身也要走快照回退。之前只有 [onFailed]（抛异常）会回退，
+     * 站点「正常返回空列表」时界面就直接显示「暂时没有片单」——冷启动那一下
+     * 最容易碰上：磁盘上明明存着上次成功拉到的 19 条，却一条都不显示。
+     */
     fun onLoaded(siteId: String, items: List<Vod>): CatalogLoad {
         if (items.isNotEmpty()) {
             // 写盘失败不影响这次显示，缓存是补救手段而不是前置条件
-            runCatching { store.write(siteId, CatalogSnapshot(siteId, items, clock()).encode()) }
+            runCatching {
+                val text = CatalogSnapshot(siteId, items, clock()).encode()
+                store.write(siteId, text)
+                // 固定槽供冷启动秒显，不必等配置恢复算出 siteId
+                store.write(LATEST_SLOT, text)
+            }
+            return CatalogLoad(items, CatalogOrigin.NETWORK)
         }
-        return CatalogLoad(items, CatalogOrigin.NETWORK)
+        return fromSnapshot(siteId, "站点暂时没有返回片单")
+    }
+
+    /**
+     * 冷启动先读最后一次成功的片单，不等配置恢复、不等网络。
+     * 不校验 siteId：这个槽的语义就是「上次的片单」，界面会如实标注缓存时间。
+     */
+    fun peekLatest(): CatalogLoad? {
+        val snapshot = runCatching { store.read(LATEST_SLOT) }.getOrNull()
+            ?.let { CatalogSnapshot.decode(it) }
+            ?: return null
+        return CatalogLoad(
+            items = snapshot.items,
+            origin = CatalogOrigin.CACHE,
+            ageMillis = (clock() - snapshot.savedAt).coerceAtLeast(0L),
+        )
     }
 
     /** 网络失败了。有快照就回退并把年龄/原因带出去，没有就如实报错。 */
-    fun onFailed(siteId: String, error: String?): CatalogLoad {
+    fun onFailed(siteId: String, error: String?): CatalogLoad =
+        fromSnapshot(siteId, error?.takeIf { it.isNotBlank() } ?: "片单拉取失败")
+
+    private fun fromSnapshot(siteId: String, error: String): CatalogLoad {
         val snapshot = runCatching { store.read(siteId) }.getOrNull()
             ?.let { CatalogSnapshot.decode(it, expectSiteId = siteId) }
         return if (snapshot != null) {
@@ -147,7 +186,7 @@ class CatalogCache(
             CatalogLoad(
                 items = emptyList(),
                 origin = CatalogOrigin.NETWORK,
-                error = error?.takeIf { it.isNotBlank() } ?: "片单拉取失败",
+                error = error,
             )
         }
     }

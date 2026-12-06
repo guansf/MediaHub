@@ -14,15 +14,19 @@ import kotlin.test.assertTrue
 
 class CatalogCacheTest {
 
-    /** 内存 store，顺便记录写入次数，用来断言「空结果没有冲掉旧快照」。 */
-    private class MemStore(var value: String? = null) : CatalogStore {
-        var writes = 0
-        var lastSiteId: String? = null
-        override fun read(siteId: String): String? = value
+    /** 内存 store，按 siteId 分槽；顺便记录写入次数，用来断言「空结果没有冲掉旧快照」。 */
+    private class MemStore(initial: String? = null, initialSiteId: String = "") : CatalogStore {
+        private val slots = mutableMapOf<String, String>()
+        val writes = mutableListOf<Pair<String, String>>()
+
+        init {
+            if (initial != null) slots[initialSiteId] = initial
+        }
+
+        override fun read(siteId: String): String? = slots[siteId]
         override fun write(siteId: String, text: String) {
-            writes++
-            lastSiteId = siteId
-            value = text
+            writes += siteId to text
+            slots[siteId] = text
         }
     }
 
@@ -106,10 +110,10 @@ class CatalogCacheTest {
         assertFalse(load.fromCache)
         assertNull(load.error)
         assertEquals(1, load.items.size)
-        assertEquals(1, store.writes)
+        assertEquals(2, store.writes.size)
 
         // 落盘时间戳就是当时那一刻
-        val snap = CatalogSnapshot.decode(store.value!!, expectSiteId = site)
+        val snap = CatalogSnapshot.decode(store.writes.first { it.first == site }.second, expectSiteId = site)
         assertEquals(5_000L, snap?.savedAt)
 
         // 换个时刻失败，年龄按差值算
@@ -121,23 +125,59 @@ class CatalogCacheTest {
     }
 
     @Test
-    fun `空结果不落盘，旧快照留着`() {
+    fun `空结果不落盘但回退旧快照，冷启动不会一片空白`() {
         val store = MemStore()
-        val cache = CatalogCache(store) { 1_000L }
+        var now = 1_000L
+        val cache = CatalogCache(store) { now }
         cache.onLoaded(site, listOf(vod("1", "旧片")))
-        assertEquals(1, store.writes)
+        assertEquals(2, store.writes.size)
 
+        now += 5 * 60_000L
         val load = cache.onLoaded(site, emptyList())
 
-        assertEquals(0, load.items.size)
-        assertEquals(CatalogOrigin.NETWORK, load.origin, "空结果仍是一次成功的网络请求")
-        assertEquals(1, store.writes, "站点偶尔返回空不该冲掉上一份能用的快照")
-        assertFalse(load.failed, "空结果不是失败，界面要说「这个站没有片单」而不是报错")
+        // 站点「正常返回空列表」也要显示上次能用的片单，
+        // 不能因为没抛异常就不查快照——那正是退出重进后热门空白的原因。
+        assertEquals(1, load.items.size)
+        assertEquals("旧片", load.items[0].name)
+        assertEquals(CatalogOrigin.CACHE, load.origin)
+        assertTrue(load.fromCache, "来源要标成缓存，界面才能如实标注")
+        assertEquals(5 * 60_000L, load.ageMillis)
+        assertEquals("站点暂时没有返回片单", load.error)
+        assertEquals(1, store.writes.count { it.first == site }, "空结果不该冲掉上一份能用的快照")
+        assertFalse(load.failed, "有快照就不算彻底失败")
+    }
 
-        // 下次网络挂了，还能退回那份旧片
-        val fallback = cache.onFailed(site, "dns")
-        assertEquals(1, fallback.items.size)
-        assertTrue(fallback.fromCache)
+    @Test
+    fun `固定槽供冷启动秒显，不必等 siteId`() {
+        val store = MemStore()
+        var now = 1_000L
+        val cache = CatalogCache(store) { now }
+        cache.onLoaded(site, listOf(vod("1", "上次看的片单")))
+
+        now += 3 * 60_000L
+        val boot = cache.peekLatest()
+
+        assertTrue(boot != null, "成功拉过片单就该留一份供冷启动显示")
+        assertEquals(1, boot.items.size)
+        assertEquals("上次看的片单", boot.items[0].name)
+        assertTrue(boot.fromCache)
+        assertEquals(3 * 60_000L, boot.ageMillis)
+        assertNull(boot.error)
+        assertEquals(2, store.writes.size, "站点槽 + 固定槽各写一份")
+    }
+
+    @Test
+    fun `从没成功过时固定槽返回空`() {
+        assertNull(CatalogCache(MemStore()) { 1L }.peekLatest())
+    }
+
+    @Test
+    fun `空结果且没有快照时如实报错`() {
+        val load = CatalogCache(MemStore()) { 1L }.onLoaded(site, emptyList())
+
+        assertTrue(load.failed)
+        assertEquals(0, load.items.size)
+        assertEquals("站点暂时没有返回片单", load.error)
     }
 
     @Test
@@ -191,7 +231,7 @@ class CatalogCacheTest {
 
     @Test
     fun `快照损坏时按没有缓存处理`() {
-        val store = MemStore("{半截")
+        val store = MemStore("{半截", site)
         val load = CatalogCache(store) { 1L }.onFailed(site, "timeout")
         assertTrue(load.failed, "坏快照不能冒充可用缓存")
         assertEquals(0, load.items.size)

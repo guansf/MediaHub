@@ -46,11 +46,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.mediahub.core.MockData
-import com.example.mediahub.core.epg.EpgRepository
 import com.example.mediahub.core.history.WatchKind
 import com.example.mediahub.core.history.WatchRecord
 import com.example.mediahub.core.live.PlaylistParser
-import com.example.mediahub.core.live.ProgramDetailBuilder
 import com.example.mediahub.core.live.RemoteChannelInput
 import com.example.mediahub.core.model.Channel
 import com.example.mediahub.ui.theme.AppBottomBar
@@ -63,9 +61,6 @@ import com.example.mediahub.ui.theme.SectionHeader
 import com.example.mediahub.ui.theme.StatusLine
 import com.example.mediahub.ui.theme.StatusTone
 import com.example.mediahub.ui.theme.Tag
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** 遥控器命令：Activity 采集按键后转成命令，MainScreen 观察并消费。 */
 sealed interface RemoteCommand {
@@ -121,7 +116,6 @@ class MainActivity : ComponentActivity() {
             PlaylistParser.parse(MockData.mockPlaylist())
         }
         channelCount = channels.size
-        val epg = EpgRepository().apply { load(MockData.mockEpgXml()) }
         Log.i(
             TAG,
             "[CHECK] channels parsed: ${channels.size} source=${if (liveStore.hasCustom()) "自定义:${liveStore.url()}" else "演示"}",
@@ -145,7 +139,6 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     initialChannels = channels,
                     initialSelectedId = restored?.id,
-                    epg = epg,
                     resume = resumeRecord.value,
                     remoteCommand = remoteCommand.value,
                     onRemoteConsumed = { remoteCommand.value = null },
@@ -160,9 +153,13 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     },
+                    onOpenHome = {
+                        Log.i(TAG, "[CHECK] open home screen")
+                        openTab(HomeActivity::class.java)
+                    },
                     onOpenVod = {
                         Log.i(TAG, "[CHECK] open vod screen")
-                        startActivity(Intent(this@MainActivity, VodActivity::class.java))
+                        openTab(VodActivity::class.java)
                     },
                     onOpenSettings = {
                         Log.i(TAG, "[CHECK] open settings screen")
@@ -178,22 +175,6 @@ class MainActivity : ComponentActivity() {
                             putExtra("switchAt", android.os.SystemClock.elapsedRealtime())
                         })
                     },
-                    onCatchup = { channel, program ->
-                        val catchupUrl = com.example.mediahub.core.live.CatchupResolver.buildUrl(
-                            channel.primaryUrl, program, channel.catchup,
-                        )
-                        if (catchupUrl == null) {
-                            Log.i(TAG, "[CHECK] catchup unavailable channel=${channel.name}")
-                        } else {
-                            Log.i(TAG, "[CHECK] catchup url=$catchupUrl title=${program.title}")
-                            startActivity(Intent(this@MainActivity, PlayerActivity::class.java).apply {
-                                putExtra("name", "${channel.name} · 回看 · ${program.title}")
-                                putExtra("url", catchupUrl)
-                                putExtra("isCatchup", true)
-                                putExtra("kind", "CATCHUP")
-                            })
-                        }
-                    },
                 )
             }
         }
@@ -201,7 +182,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * 遥控器按键采集。方向键交给 Compose 焦点系统处理（不拦截，返回 super），
-     * 数字键做频道号缓冲、OK 键打开当前频道的节目详情弹层、返回键退出首页。
+     * 数字键做频道号缓冲、OK 键播放当前频道、返回键退出本页。
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val digit = keyCode - KeyEvent.KEYCODE_0
@@ -217,7 +198,7 @@ class MainActivity : ComponentActivity() {
         }
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                Log.i(TAG, "[CHECK] remote OK -> open channel detail")
+                Log.i(TAG, "[CHECK] remote OK -> play selected channel")
                 remoteCommand.value = RemoteCommand.Ok
                 return true
             }
@@ -243,12 +224,14 @@ class MainActivity : ComponentActivity() {
             recreate()
             return
         }
-        // 从播放页返回时刷新「继续观看」：刚看过的条目要立刻顶到最上面
-        val latest = WatchHistoryStore.get(this).latest()
+        // 从播放页返回时刷新「上次观看」：刚看过的频道要立刻顶上去。
+        // 只取直播记录 —— 这里曾经取的是「任意类型的最新一条」，结果在电视页上
+        // 显示的是刚看的点播剧集，点「播放」又跳回影视，语义完全错位。
+        val latest = WatchHistoryStore.get(this).latest(WatchKind.LIVE)
         resumeRecord.value = latest
         Log.i(
             TAG,
-            "[CHECK] resume entry=${latest?.title ?: "无"} ${latest?.progressLabel().orEmpty()}",
+            "[CHECK] live resume entry=${latest?.title ?: "无"} ${latest?.progressLabel().orEmpty()}",
         )
     }
 
@@ -262,16 +245,15 @@ class MainActivity : ComponentActivity() {
 fun MainScreen(
     initialChannels: List<Channel>,
     initialSelectedId: String? = null,
-    epg: EpgRepository,
     resume: WatchRecord?,
     remoteCommand: RemoteCommand?,
     onRemoteConsumed: () -> Unit,
     onChannelCount: (Int) -> Unit,
+    onOpenHome: () -> Unit,
     onOpenVod: () -> Unit,
     onOpenSettings: () -> Unit,
     onResumePlay: (WatchRecord) -> Unit,
     onPlay: (Channel) -> Unit,
-    onCatchup: (Channel, com.example.mediahub.core.model.Program) -> Unit,
 ) {
     val channels = remember { mutableStateOf(initialChannels) }
     val selected = remember {
@@ -279,30 +261,11 @@ fun MainScreen(
             initialChannels.firstOrNull { it.id == initialSelectedId } ?: initialChannels.firstOrNull()
         )
     }
-    val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     // 遥控器焦点：列表滚动状态 + 每项 FocusRequester，数字键跳频道后把焦点移过去
     val listState = rememberLazyListState()
     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val digitHint = remember { mutableStateOf("") }
-
-    // OK 键节目详情弹层：null 表示关闭，否则是弹出时锁定的频道（避免焦点移动导致内容跳变）
-    val detailOpen = remember { mutableStateOf(false) }
-    val detailChannel = remember { mutableStateOf<Channel?>(null) }
-
-    fun openDetail(channel: Channel, reason: String) {
-        selected.value = channel
-        detailChannel.value = channel
-        detailOpen.value = true
-        Log.i(MainActivity.TAG, "[CHECK] detail open channel=${channel.name} reason=$reason")
-    }
-
-    fun closeDetail() {
-        if (detailOpen.value) {
-            Log.i(MainActivity.TAG, "[CHECK] detail close channel=${detailChannel.value?.name}")
-            detailOpen.value = false
-        }
-    }
 
     LaunchedEffect(Unit) { onChannelCount(channels.value.size) }
 
@@ -321,7 +284,9 @@ fun MainScreen(
                 onRemoteConsumed()
             }
             RemoteCommand.Ok -> {
-                selected.value?.let { ch -> openDetail(ch, "ok") }
+                // OK 直接播当前频道：原来弹的节目详情层是拿内置演示节目单拼的，
+                // 真源绝大多数频道没有 EPG，弹出来只会是一层空壳。
+                selected.value?.let { ch -> onPlay(ch) }
                 onRemoteConsumed()
             }
             RemoteCommand.Back -> onRemoteConsumed()
@@ -329,18 +294,14 @@ fun MainScreen(
         }
     }
 
-    // EPG 日期：今天/明天/后天。epgVersion 仅作 remember 的重组 key，源固定为内置 XMLTV。
-    val dayOffset = remember { mutableStateOf(0) }
-    val epgVersion = remember { mutableStateOf(0) }
-
     Scaffold(
         bottomBar = {
             AppBottomBar(current = AppTab.LIVE, onSelect = { tab ->
                 when (tab) {
+                    AppTab.HOME -> onOpenHome()
                     AppTab.LIVE -> Unit
                     AppTab.VOD -> onOpenVod()
                     AppTab.SETTINGS -> onOpenSettings()
-                    AppTab.HOME -> Unit  // 首页即当前直播页
                 }
             })
         },
@@ -365,7 +326,7 @@ fun MainScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(Modifier.width(8.dp))
-                        Tag("直播")
+                        Tag("电视TV")
                     }
                 },
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
@@ -415,7 +376,8 @@ fun MainScreen(
                 modifier = Modifier.padding(bottom = 8.dp),
             )
 
-            // 继续观看：杀进程重进也能捡回上次看到哪儿，不用自己翻回那一集
+            // 上次看的频道：这一页是电视直播，历史必须只认直播 ——
+            // 之前取的是全类型最新一条，刚看完点播剧回来，这里会显示那部剧集。
             resume?.let { record ->
                 MediaCard(
                     modifier = Modifier.padding(bottom = 10.dp),
@@ -425,7 +387,7 @@ fun MainScreen(
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "继续观看",
+                                "上次观看",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -481,7 +443,12 @@ fun MainScreen(
                         Modifier
                             .fillMaxWidth()
                             .padding(vertical = 3.dp)
-                            .clickable { openDetail(channel, "tap") }
+                            // 点即播，同时把选中态挪过去：否则播完返回，
+                            // 列表高亮还停在上一个频道，和上方「上次观看」对不上
+                            .clickable {
+                                selected.value = channel
+                                onPlay(channel)
+                            }
                             .focusRequester(requester)
                             .onFocusChanged { if (it.isFocused) selected.value = channel }
                             .focusable(true),
@@ -541,213 +508,9 @@ fun MainScreen(
                     }
                 }
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            // 右栏（节目单 + 四个入口）单独占一栏并可滚动。
-            // 横屏 1080p 只有 360dp 高，「节目单 160dp + 两行按钮」会把频道列表压成 0 高、
-            // 把最后一行「点播」整行挤出屏幕（曾实测点不到）。给它 weight 让位给频道列表，
-            // 内部再滚动，任何机型的入口都不会不可达。
-            //
-            // 比例从 1:1 改成 5:4：等分时节目单标题正好卡在可视区上沿被切一半
-            // （截图里能看到「节目单 · CCTV8」只露出下半截），列表多让一点给它。
-            selected.value?.let { channel ->
-                Column(
-                    Modifier
-                        .weight(1.25f)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    val programs = remember(epgVersion.value, channel.name, dayOffset.value) {
-                        epg.programsFor(channel, dayOffset.value)
-                    }
-                    LaunchedEffect(channel.name, dayOffset.value, epgVersion.value) {
-                        Log.i(
-                            MainActivity.TAG,
-                            "[CHECK] programs for ${channel.name} day=${dayOffset.value}: ${programs.size} " +
-                                "titles=${programs.map { it.title }}",
-                        )
-                    }
-
-                    // 标题独占一行并锁单行：右侧三个日期按钮会吃掉约 180dp，
-                    // 挤在同一行时「节目单 · CCTV1综合 (5)」会被折成两行。
-                    SectionHeader(
-                        title = "节目单 · ${channel.name}",
-                        trailing = "${programs.size} 条",
-                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        listOf(0, 1, 2).forEach { offset ->
-                            val label = when (offset) {
-                                0 -> "今天"
-                                1 -> "明天"
-                                else -> "后天"
-                            }
-                            val active = dayOffset.value == offset
-                            // 选中的日期做成实心胶囊：原来只靠「●」前缀区分，
-                            // 深色底上那个小圆点几乎看不见，等于没有选中态。
-                            Box(
-                                Modifier
-                                    .padding(end = 6.dp)
-                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                                    .background(
-                                        if (active) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceContainer,
-                                    )
-                                    .clickable {
-                                        dayOffset.value = offset
-                                        Log.i(MainActivity.TAG, "[CHECK] epg day switch: $label offset=$offset")
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                            ) {
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (active) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-                        }
-                        // 排期覆盖信息挪到日期按钮同一行右侧，省掉一整行高度
-                        Text(
-                            text = "覆盖 " + epg.availableDays().joinToString("/").ifEmpty { "无" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Column {
-                        if (programs.isEmpty()) {
-                            StatusLine("该频道当日暂无节目单")
-                        } else {
-                            programs.take(8).forEach { program ->
-                                val now = System.currentTimeMillis()
-                                val isLive = dayOffset.value == 0 && now in program.start until program.end
-                                Row(
-                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                    modifier = Modifier.padding(vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        timeFormat.format(Date(program.start)),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        program.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (isLive) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (isLive) {
-                                        Tag("直播中", color = MaterialTheme.colorScheme.primary)
-                                    }
-                                    if (com.example.mediahub.core.live.CatchupResolver.canCatchup(
-                                            channel.primaryUrl, channel.catchup, program.end,
-                                        )
-                                    ) {
-                                        androidx.compose.material3.OutlinedButton(
-                                            onClick = { onCatchup(channel, program) },
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                                horizontal = 10.dp,
-                                                vertical = 4.dp,
-                                            ),
-                                            modifier = Modifier.padding(start = 6.dp),
-                                        ) {
-                                            Text("回看", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = { onPlay(channel) },
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
-                    ) {
-                        Text("▶ 播放 ${channel.name}", style = MaterialTheme.typography.labelLarge)
-                    }
-
-                }
-            }
         }
-    }
-
-    // OK 键 / 点击频道卡片弹出的独立节目详情层。
-    // 内容在打开那一刻锁定（频道 + 日期 + 时刻），不随首页焦点移动而跳变。
-    val detailPayload = remember(detailOpen.value, detailChannel.value, dayOffset.value, epgVersion.value) {
-        val channel = detailChannel.value
-        if (!detailOpen.value || channel == null) {
-            null
-        } else {
-            val programs = epg.programsFor(channel, dayOffset.value)
-            val now = System.currentTimeMillis()
-            DetailPayload(
-                channel = channel,
-                programs = programs,
-                now = now,
-                detail = ProgramDetailBuilder.build(channel, programs, now, dayOffset.value),
-            )
-        }
-    }
-
-    detailPayload?.let { payload ->
-        LaunchedEffect(payload) {
-            Log.i(
-                MainActivity.TAG,
-                "[CHECK] detail render channel=${payload.channel.name} day=${payload.detail.dayOffset} " +
-                    "lines=${payload.detail.lines.size} live=${payload.detail.liveIndex} " +
-                    "catchup=${payload.detail.lines.count { it.canCatchup }}",
-            )
-        }
-        ChannelDetailDialog(
-            detail = payload.detail,
-            now = payload.now,
-            onPlay = {
-                Log.i(MainActivity.TAG, "[CHECK] detail play channel=${payload.channel.name}")
-                closeDetail()
-                onPlay(payload.channel)
-            },
-            onCatchup = { line ->
-                payload.programs.getOrNull(line.index)?.let { program ->
-                    Log.i(
-                        MainActivity.TAG,
-                        "[CHECK] detail catchup channel=${payload.channel.name} title=${program.title}",
-                    )
-                    closeDetail()
-                    onCatchup(payload.channel, program)
-                }
-            },
-            onDismiss = { closeDetail() },
-        )
     }
 }
-
-/** 详情弹层的一次性快照：频道、当日节目、打开时刻、以及算好的展示模型。 */
-private data class DetailPayload(
-    val channel: Channel,
-    val programs: List<com.example.mediahub.core.model.Program>,
-    val now: Long,
-    val detail: com.example.mediahub.core.live.ProgramDetail,
-)
 
 private fun kindLabel(kind: WatchKind): String = when (kind) {
     WatchKind.LIVE -> "直播"

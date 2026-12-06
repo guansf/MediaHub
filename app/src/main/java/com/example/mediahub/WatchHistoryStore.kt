@@ -20,7 +20,15 @@ class WatchHistoryStore private constructor(context: Context) {
     private var history: WatchHistory = WatchHistory.decode(prefs.getString(KEY_ENTRIES, "").orEmpty())
 
     /** 进程活着时以内存为准，避免每次读都反序列化一遍。 */
-    fun record(title: String, url: String, kind: WatchKind, positionMs: Long, durationMs: Long) {
+    fun record(
+        title: String,
+        url: String,
+        kind: WatchKind,
+        positionMs: Long,
+        durationMs: Long,
+        vodId: String = "",
+        pic: String = "",
+    ) {
         if (url.isBlank()) return
         history.upsert(
             WatchRecord(
@@ -32,8 +40,17 @@ class WatchHistoryStore private constructor(context: Context) {
                 positionMs = positionMs.coerceAtLeast(0L),
                 durationMs = durationMs.coerceAtLeast(0L),
                 updatedAt = System.currentTimeMillis(),
+                vodId = vodId,
+                pic = pic,
             )
         )
+        prefs.edit().putString(KEY_ENTRIES, history.encode()).apply()
+    }
+
+    /** 老记录补海报后写回磁盘，避免每次回首页都重搜一遍。 */
+    fun updatePic(key: String, pic: String) {
+        if (pic.isBlank()) return
+        history.updatePic(key, pic)
         prefs.edit().putString(KEY_ENTRIES, history.encode()).apply()
     }
 

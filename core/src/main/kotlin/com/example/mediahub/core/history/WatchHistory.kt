@@ -19,6 +19,19 @@ data class WatchRecord(
     val positionMs: Long,
     val durationMs: Long,
     val updatedAt: Long,
+    /**
+     * 点播条目的站点 id，空表示不知道（直播、旧记录）。
+     *
+     * 「继续观看」只有播放地址，没有剧集清单；有了 id 才能在起播后重新拉一次详情，
+     * 把清单补进播放器让播完自动接下一集。老版本存下的记录没有这个字段，按空处理。
+     */
+    val vodId: String = "",
+    /**
+     * 海报 URL。起播时跟着播放请求一起落盘，这样「继续观看」直接拿它显示，
+     * 不必拿「剧名 · 第 N 集」去首页片单里碰运气匹配——那多半匹配不上。
+     * 老记录没有这个字段，按空串处理由 UI 兜底。
+     */
+    val pic: String = "",
 ) {
     /** 进度百分比 0..100；时长未知（直播）返回 null，UI 不要画进度条。 */
     fun percent(): Int? {
@@ -78,6 +91,16 @@ class WatchHistory(private val maxEntries: Int = 30) {
         items.removeAll { it.key == key }
     }
 
+    /**
+     * 给老记录补海报。历史里没存 pic 的旧条目，由首页异步搜到后回填，
+     * 补一次就持久化，下次不用再搜。
+     */
+    fun updatePic(key: String, pic: String) {
+        if (pic.isBlank()) return
+        val idx = items.indexOfFirst { it.key == key }
+        if (idx >= 0) items[idx] = items[idx].copy(pic = pic)
+    }
+
     fun clear() = items.clear()
 
     fun encode(): String = items.joinToString(",", prefix = "[", postfix = "]") { r ->
@@ -89,6 +112,8 @@ class WatchHistory(private val maxEntries: Int = 30) {
             append("\"kind\":\"").append(r.kind.name).append("\",")
             append("\"pos\":").append(r.positionMs).append(",")
             append("\"dur\":").append(r.durationMs).append(",")
+            append("\"vod\":\"").append(esc(r.vodId)).append("\",")
+            append("\"pic\":\"").append(esc(r.pic)).append("\",")
             append("\"at\":").append(r.updatedAt)
             append("}")
         }
@@ -127,6 +152,8 @@ class WatchHistory(private val maxEntries: Int = 30) {
                         positionMs = num(obj["pos"]),
                         durationMs = num(obj["dur"]),
                         updatedAt = num(obj["at"]),
+                        vodId = Json.str(obj["vod"]),
+                        pic = Json.str(obj["pic"]),
                     )
                 )
             }
