@@ -96,9 +96,6 @@ object AppState {
     var searchService: SearchService = SearchService(source.spider)
         private set
 
-    var lastSwitchLog: String = ""
-        private set
-
     val isReal: Boolean get() = mode == SourceMode.REAL && SourceFactory.isReal(source)
 
     /** 当前真实配置地址（UI 显示用）。 */
@@ -342,8 +339,10 @@ object AppState {
         searchService = SearchService(spider)
         dynamicSpider = spider
         mode = SourceMode.DYNAMIC
-        lastSwitchLog = "dynamic source ready name=$spiderName ref=${(abi as? JarSpiderHost)?.jarFile?.name ?: "-"} ext=$effectiveExt"
-        android.util.Log.i("MediaHub", "[CHECK] $lastSwitchLog")
+        android.util.Log.i(
+            "MediaHub",
+            "[CHECK] dynamic source ready name=$spiderName ref=${(abi as? JarSpiderHost)?.jarFile?.name ?: "-"} ext=$effectiveExt",
+        )
         return assembled
     }
 
@@ -522,7 +521,6 @@ object AppState {
             "parses=${state.config.parses.size} flags=${state.config.flags} " +
             "spider=${effective.spider.name} cspAuto=${autoSpider != null} " +
             "resolvers=${effective.dispatcher.resolverNames} fromCache=${state.fromCache}"
-        lastSwitchLog = msg
         android.util.Log.i("MediaHub", "[CHECK] $msg")
         return effective
     }
@@ -833,28 +831,6 @@ object AppState {
         return IllegalStateException(reason, cause)
     }
 
-    fun dynamicLabel(): String = when (mode) {
-        SourceMode.DYNAMIC -> source.spider.name
-        else -> ""
-    }
-
-    fun lines(): List<Pair<String, String>> {
-        val repo = if (mode == SourceMode.REAL) realRepo else mockRepo
-        return repo?.state?.lines?.map { it.name to it.url } ?: emptyList()
-    }
-
-    fun activeLineName(): String {
-        val repo = if (mode == SourceMode.REAL) realRepo else mockRepo
-        return repo?.state?.activeLine?.name ?: "(未加载)"
-    }
-
-    fun sites(): List<String> = when (mode) {
-        SourceMode.REAL -> source.site?.let { listOf(it.name) } ?: emptyList()
-        SourceMode.DEMO -> mockRepo?.activeConfig?.sites?.map { it.name } ?: emptyList()
-        // 动态源没有配置里的 site 概念，名字取自脚本 spider 自身
-        SourceMode.DYNAMIC -> listOf(source.spider.name)
-    }
-
     /**
      * 收藏/追剧的站点标识。
      *
@@ -869,45 +845,6 @@ object AppState {
         SourceMode.DEMO -> "demo"
         SourceMode.DYNAMIC -> source.spider.name.ifBlank { "dynamic" }
     }
-
-    fun flags(): List<String> = source.vipFlags
-
-    fun lineCount(): Int {
-        val repo = if (mode == SourceMode.REAL) realRepo else mockRepo
-        return repo?.state?.lineCount ?: 0
-    }
-
-    /**
-     * 切换线路。演示源走 mockRepo，真实源走 realRepo（影视仓配置里的 urls[] 多仓集合）。
-     *
-     * 同步阻塞：真实源的线路指向另一份远程配置，走的是 [AndroidHttp]，可能联网。
-     * 调用方必须在 IO 线程；失败直接抛异常，此时 source/searchService 仍是切换前的，
-     * 不会把 App 留在一个「界面说切了、实际没切」的中间态。
-     */
-    fun switchLine(index: Int): String {
-        val repo = when (mode) {
-            SourceMode.REAL -> realRepo
-            SourceMode.DEMO -> mockRepo
-            SourceMode.DYNAMIC -> throw IllegalStateException("动态源没有线路列表，无法切换")
-        } ?: throw IllegalStateException("config not loaded (mode=$mode)")
-        val before = activeLineName()
-        val state = repo.switchLine(index)
-        // 真实配置要带真网络重建 spider，否则线路切了还是拿不到片单。
-        val assembled = SourceFactory.assemble(
-            state.config,
-            http = if (mode == SourceMode.REAL) AndroidHttp else null,
-        )
-        source = assembled
-        searchService = SearchService(assembled.spider)
-        applyKeySet(state.config.keySet)
-        val msg = "line switch: $before -> ${state.activeLine?.name} mode=$mode " +
-            "sites=${state.config.sites.size} flags=${state.config.flags}"
-        lastSwitchLog = msg
-        android.util.Log.i("MediaHub", "[CHECK] $msg")
-        return msg
-    }
-
-    fun catalog(): List<Vod> = source.spider.homeContent()
 
     private fun buildDemo(): AssembledSource {
         val repo = ConfigRepository({ url -> MockConfigSource.fetch(url) })

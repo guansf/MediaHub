@@ -43,12 +43,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 
-import com.example.mediahub.core.dynamic.JarCachePolicy
-import com.example.mediahub.core.dynamic.JarDelivery
-import com.example.mediahub.core.dynamic.JarIntegrity
-import com.example.mediahub.core.dynamic.RetryPolicy
-import com.example.mediahub.core.dynamic.ScriptEntry
-import com.example.mediahub.core.dynamic.ScriptKind
 import com.example.mediahub.core.favorite.Favorite
 import com.example.mediahub.core.history.WatchRecord
 import com.example.mediahub.core.model.Vod
@@ -99,6 +93,9 @@ class VodActivity : ComponentActivity() {
      */
     private val catalogCache by lazy { CatalogCache(VodCatalogCache(this)) }
 
+    /** 片单状态提到 Activity：冷启动先把上次快照塞进来秒显，网络回来再替换。 */
+    private var catalogState by mutableStateOf<CatalogLoad?>(null)
+
     private var labelState by mutableStateOf("")
 
     /**
@@ -135,36 +132,14 @@ class VodActivity : ComponentActivity() {
     /** 其它站点的收藏条数：换源后要解释「收藏怎么少了」，不能让它凭空消失。 */
     private var otherSiteFavorites by mutableStateOf(0)
 
-    /** catvod 演示源用它验证表单 POST（采集站搜索的真实打法），随 Activity 启停。 */
-    private val probe by lazy { LoopbackProbeServer(this) }
-
-    override fun onDestroy() {
-        probe.stop()
-        super.onDestroy()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         labelState = sourceLabel()
-        Log.i(TAG, "[CHECK] vod catalog line=${AppState.activeLineName()} mode=${AppState.mode} real=${AppState.isReal}")
+        Log.i(TAG, "[CHECK] vod catalog mode=${AppState.mode} real=${AppState.isReal}")
         Log.i(TAG, "[CHECK] parsers registered: ${dispatcher.resolverNames}")
         refreshFavorites()
 
-        // 真机端到端验证入口：adb 启动时带 verifyConfigUrl + verifyVodId，
-        // 自动加载真实源、取详情、把每条线路第一集过一遍 ParseDispatcher，
-        // 全程日志用 [VERIFY] 前缀。不依赖屏幕点击（MIUI 的 input 注入时好时坏）。
-        val verifyUrl = intent.getStringExtra("verifyConfigUrl")
-        if (!verifyUrl.isNullOrBlank() && savedInstanceState == null) {
-            Log.i(TAG, "[VERIFY] auto verify begin config=$verifyUrl")
-            lifecycleScope.launch {
-                runParseVerification(verifyUrl, intent.getStringExtra("verifyVodId").orEmpty())
-            }
-        }
-
-        // 用指定地址加载点播源，等价于在界面上「改」地址再点「加载配置源」。
-        // 存在的理由：中文域名没法用 `adb shell input text` 输入，而这个入口能拿到
-        // adb 传进来的 UTF-8 参数，验证的正是「用户手填中文地址」这条真实路径。
         // 首页点海报进详情：直接带 vod_id 过来，避免让用户再搜一遍片名。
         // 这里只传 id 不传详情对象：详情数据必须走当前源的 spider，传对象会跨源串数据。
         intent.getStringExtra("vodDetailId")?.takeIf { it.isNotBlank() }?.let { vodId ->
@@ -175,6 +150,8 @@ class VodActivity : ComponentActivity() {
             }
         }
 
+        // adb 设源入口：中文域名没法用 `input text` 输入，只能这样传入 UTF-8 地址。
+        // 走的是和界面手填完全相同的 loadReal 路径。
         val presetUrl = intent.getStringExtra("vodSourceUrl")
         if (!presetUrl.isNullOrBlank() && savedInstanceState == null) {
             Log.i(TAG, "[CHECK] vod source preset via intent url=$presetUrl")
@@ -203,6 +180,8 @@ class VodActivity : ComponentActivity() {
                     favoriteNotes = favoriteNotesState,
                     resumableFavorites = resumableFavorites,
                     otherSiteFavorites = otherSiteFavorites,
+                    catalog = catalogState,
+                    onCatalogLoaded = { catalogState = it },
                     catalogLoader = { loadCatalog() },
                     onSearch = { keyword -> search(keyword) },
                     onCategoryPage = { category, page -> loadCategoryPage(category, page) },
@@ -216,7 +195,6 @@ class VodActivity : ComponentActivity() {
                         Log.i(TAG, "[CHECK] vod open settings from source row")
                         startActivity(SettingsActivity.intent(this))
                     },
-                    onLoadDynamic = { kind -> loadDynamic(kind) },
                     onOpenHome = { openTab(HomeActivity::class.java) },
                     onOpenLive = { openTab(MainActivity::class.java) },
                 )
@@ -328,13 +306,6 @@ class VodActivity : ComponentActivity() {
         })
     }
 
-    /** 读 assets 里的文本（签名文件等），读不到返回空串由调用方按「未声明签名」处理。 */
-    private fun readAssetText(path: String): String = try {
-        assets.open(path).use { String(it.readBytes(), Charsets.UTF_8) }.trim()
-    } catch (_: Exception) {
-        ""
-    }
-
     private fun sourceLabel(): String = when {
         // 源名自身已经带「动态源」语义（JS / JAR / CSP），标题里再拼一次会变成
         // 「动态源 · JAR(catvod) 动态源」，看着像两个源
@@ -344,410 +315,7 @@ class VodActivity : ComponentActivity() {
         // 真实源只说「哪份配置」（饭太硬 / 创享影视）。解析后锁定的是哪个站点是内部实现，
         // 摆在标题里会让人以为自己填错了地址；站点名仍留在日志的 csp auto ready 里。
         AppState.isReal -> AppState.sourceTitle.ifBlank { "真实源 · ${AppState.source.spider.name}" }
-        else -> "演示源 · ${AppState.activeLineName()}"
-    }
-
-    /**
-     * 切到动态爬虫。JS 走 Rhino 执行脚本，JAR 走 DexClassLoader 加载 assets 里的 dex。
-     * 三者最终都实现同一个 DynamicSpiderAbi，上层无需区分：
-     * - JS / JAR：本工程原生契约
-     * - CATVOD：TVBox 生态契约，由宿主垫片 + 适配器接进同一条链路
-     */
-    private suspend fun loadDynamic(kind: String): String = withContext(Dispatchers.IO) {
-        // proxyLocal 演练：把带防盗链的 m3u8 源站包一层反代地址交给播放器。
-        // 直连会 403；走反代时由反代带上 Referer 取源站、再改写每行分片 URI，播放器才能播。
-        if (kind == "PROXY") return@withContext drillProxy()
-
-        // WebView 嗅探演练：parse 返回的是网页，用真 WebView 加载并嗅探其中的视频请求。
-        if (kind == "SNIFF") return@withContext drillSniff()
-
-        // csp 走的不是 ScriptEntry 这条路：它的入口类名要先拿到 jar 才能推出来。
-        // 几个 csp* 变体分别验证下发链路的四件能力（缓存命中 / 强制重验 / 断点续传 / 清缓存）。
-        // BUNDLE_* 也是 csp 下发链路（只是下发的 zip 里含多个 jar），走同一条 loadCsp。
-        if (kind.startsWith("CSP") || kind == "CACHE_CLEAR" || kind.startsWith("BUNDLE_")) {
-            return@withContext loadCsp(kind)
-        }
-        try {
-            val entry = when (kind) {
-                "JS" -> ScriptEntry(
-                    kind = ScriptKind.JS,
-                    ref = "assets://spiders/demo_spider.js",
-                    origin = "js_demo_spider.js",
-                    // 演示签名与脚本一起随包分发（`<脚本>.sig`）。真实部署里这个值来自
-                    // 站点配置的 signature 字段，由签发方对脚本正文签出后写进配置。
-                    signature = readAssetText("spiders/demo_spider.js.sig"),
-                )
-                "JAR" -> ScriptEntry(
-                    kind = ScriptKind.JAR,
-                    ref = "assets://spiders/demo_spider.jar",
-                    className = "com.example.mediahub.spider.DemoJarSpider",
-                    origin = "jar://demo_spider.jar",
-                )
-                // TVBox 生态写法：jar 只继承 catvod 的 Spider，不实现任何本工程接口
-                "CATVOD" -> {
-                    probe.start()
-                    ScriptEntry(
-                        kind = ScriptKind.JAR,
-                        ref = "assets://spiders/catvod_spider.jar",
-                        className = "com.example.mediahub.spider.CatVodDemoSpider",
-                        // post= 是回环端点：用来证明垫片的表单 POST 真的发出去了
-                        ext = "api=${AppState.DEMO_DYNAMIC_API}&post=${probe.postEchoUrl}",
-                        origin = "jar://catvod_spider.jar",
-                    )
-                }
-                // Python 爬虫：模块由 Chaquopy 打进 APK（src/main/python），
-                // 配置层写的 `py_demo_py_spider` 对应模块 demo_py_spider。
-                // api 指向 App 内回环端点，离线可复现；ext 由脚本的 init 解析。
-                "PY" -> {
-                    probe.start()
-                    ScriptEntry(
-                        kind = ScriptKind.PY,
-                        ref = "demo_py_spider.py",
-                        ext = "api=${probe.pyApiUrl}",
-                        origin = "py_demo_py_spider",
-                    )
-                }
-                // 自检：两个契约都不实现，应当被点名拒绝
-                else -> ScriptEntry(
-                    kind = ScriptKind.JAR,
-                    ref = "assets://spiders/alien_spider.jar",
-                    className = "com.example.mediahub.spider.AlienSpider",
-                    origin = "jar://alien_spider.jar",
-                )
-            }
-            Log.i(TAG, "[CHECK] dynamic switch begin kind=${entry.kind} ref=${entry.ref} class=${entry.className}")
-            AppState.loadDynamicSource(this@VodActivity, entry)
-            labelState = sourceLabel()
-            Log.i(TAG, "[CHECK] dynamic source ready label=$labelState")
-            "$kind 动态源已加载"
-        } catch (e: Exception) {
-            Log.e(TAG, "[CHECK] dynamic source failed kind=$kind err=${e.javaClass.simpleName}: ${e.message}")
-            labelState = sourceLabel()
-            e.message ?: "加载失败"
-        }
-    }
-
-    /**
-     * proxyLocal 本地反代演练。
-     *
-     * 验证三件事，缺一不可：
-     * 1. 直接请求带防盗链的源站会因无 Referer 返回 403（对照组）；
-     * 2. 走反代地址后返回 200，证明请求头真的从 query 透传到了源站；
-     * 3. 播放器拿到的是 mp4 字节，能真正播出画面（反代没有损坏二进制）。
-     *
-     * 用 progressive mp4 而不是 m3u8 作演练播放源：m3u8 的 URI 改写由单测
-     * （ProxyLocalTest）覆盖，之前一轮也在真机验证过 key/分片走 type=key/media 反代；
-     * 这里让「反代通道 + 防盗链」成为一个用户看得见画面、无歧义的成功闭环。
-     * 源站与反代都在 App 自己的回环服务里，离线可复现，不受防火墙与 adb reverse 影响。
-     */
-    private fun drillProxy(): String {
-        probe.start()
-        val source = probe.guardedUrl // 无 Referer 返回 403 的防盗链源
-        val headers = mapOf("Referer" to "https://mediahub.local/", "User-Agent" to "MediaHub-Proxy-Drill/1.0")
-        val wrapped = probe.proxyUrl("media", source, headers)
-        Log.i(TAG, "[CHECK] proxy drill direct(no headers) url=$source -> expect 403")
-        Log.i(TAG, "[CHECK] proxy drill wrapped url=$wrapped")
-        // 顺带做一次 m3u8 改写的纯逻辑自检（不参与播放），把改写成什么打到日志里
-        val m3u8Sample = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"\nseg/0.ts\n"
-        Log.i(TAG, "[CHECK] proxy m3u8 rewrite selfcheck: ${com.example.mediahub.core.parse.ProxyLocal.rewriteM3u8(m3u8Sample, probe.proxySourceUrl, probe.proxyBaseUrl, headers).replace("\n", " | ")}")
-
-        val candidate = PlayCandidate(
-            title = "proxyLocal 反代演练",
-            url = wrapped,
-            lineFlag = "本地反代",
-            headers = headers,
-            quality = Quality.HD,
-        )
-        startActivity(Intent(this@VodActivity, PlayerActivity::class.java).apply {
-            putExtra("name", candidate.title)
-            putExtra("candidates", CandidateCodec.encode(listOf(candidate)))
-            putExtra("url", candidate.url)
-                putExtra("kind", "VOD")
-            putExtra("proxyDrill", true)
-        })
-        return "反代演练已启动：直连 403 → 走反代 200 → mp4 直出画面"
-    }
-
-    /**
-     * WebView 嗅探演练：走完整的 ParseDispatcher → WebViewSniffResolver 链路。
-     *
-     * 验证四件事，缺一不可：
-     * 1. parse=1 的内容不会被 DIRECT 放过，而是命中 WEBVIEW_SNIFF 解析器；
-     * 2. 真 WebView 加载网页后，shouldInterceptRequest 拦到 .mp4 候选（真机日志有据）；
-     * 3. onPageFinished 注入的 JS 也回传了 DOM 里的 video/src（双通道）；
-     * 4. 选出的直链带 Referer/Cookie 交给播放器，能真正播出画面。
-     *
-     * 源站是回环服务，网页与 mp4 都在 App 自己进程里，离线可复现。
-     */
-    private suspend fun drillSniff(): String = withContext(Dispatchers.IO) {
-        probe.start()
-        val bridge = AndroidSniffBridge(this@VodActivity)
-        val dispatcher = com.example.mediahub.core.parse.ParseDispatcher(
-            resolvers = listOf(com.example.mediahub.core.parse.WebViewSniffResolver(bridge)),
-            vipFlags = setOf("VIP"),
-        )
-        // parse=1 + 网页地址：真实站点里这是「解析接口返回需要二次嗅探」的形态
-        val pending = com.example.mediahub.core.model.PlayerContent(
-            url = probe.sniffPageUrl,
-            parse = 1,
-            title = "WebView 嗅探演练",
-        )
-        Log.i(TAG, "[CHECK] sniff drill begin page=${pending.url} needParse=${pending.needParse}")
-        val result = try {
-            val r = dispatcher.dispatch(pending, "VIP线路")
-            Log.i(
-                TAG,
-                "[CHECK] sniff drill resolved url=${r.url} mode=${r.mode} via=${r.via} headers=${r.headers.keys}",
-            )
-            r
-        } catch (e: Exception) {
-            Log.e(TAG, "[CHECK] sniff drill failed: ${e.javaClass.simpleName}: ${e.message}")
-            return@withContext "嗅探失败：${e.message}"
-        }
-        val candidate = PlayCandidate(
-            title = "WebView 嗅探演练",
-            url = result.url,
-            lineFlag = "嗅探直链",
-            headers = result.headers,
-            quality = Quality.HD,
-        )
-        withContext(Dispatchers.Main) {
-            startActivity(Intent(this@VodActivity, PlayerActivity::class.java).apply {
-                putExtra("name", candidate.title)
-                putExtra("candidates", CandidateCodec.encode(listOf(candidate)))
-                putExtra("url", candidate.url)
-                putExtra("kind", "VOD")
-            })
-        }
-        "嗅探成功：网页 → ${result.url.substringAfterLast('/')} → 播放"
-    }
-
-    /**
-     * csp 链路：配置里只写站点名 `csp_Demo`，jar 由配置层 `spider` 字段下发。
-     *
-     * 这里刻意不读 assets 直连 jar，而是让回环服务把它当成远程地址发一遍：
-     * 这样「解析 spider 字段 → 取字节（缓存/续传/重试）→ md5 校验 → 拆包 → 类名推导 → 加载」
-     * 整条链路与真实配置完全一致，唯一的区别是地址在 127.0.0.1 ——
-     * 而如果把 jar 放在电脑上起服务，防火墙入站拦截会让每次验证都变成环境排查。
-     *
-     * [mode] 有八种，对应下发层与垫片层的验证入口：
-     * - `CSP`：正常加载（第二次按下去应该完全命中缓存、不发任何请求）
-     * - `CSP_STALE`：ttl 设为负，强制重验（证明缓存不会把旧 jar 永久钉住）
-     * - `CSP_RESUME`：先制造一次中途断流，再让它自己续上（证明断点真的可用）
-     * - `CSP_SPLIT_PREP`：跨进程准备——断流后不重试、不兜底，把半成品留在磁盘上
-     * - `CSP_SPLIT_RESUME`：跨进程续传——进程重启、回环换端口后，按 md5 认领半成品续上
-     * - `CSP_OFFLINE`：停掉回环服务，验证过期缓存兜底
-     * - `CACHE_CLEAR`：清空缓存目录
-     * - `CSP_SHIM`：csp_ThirdParty 远端下发，jar 只用 gson/jsoup/okhttp3 三套宿主垫片
-     */
-    private suspend fun loadCsp(mode: String): String = withContext(Dispatchers.IO) {
-        val log: (String) -> Unit = { msg -> Log.i(TAG, "[CHECK] $msg") }
-        try {
-            probe.start()
-
-            // bundle 同名类冲突演练：两个 zip 分别验证「入口类重复被拒绝」与
-            // 「共享父类走共享 loader 成功」。同一条 csp 下发链路，只有 bundle 内容不同。
-            if (mode == "BUNDLE_CONFLICT" || mode == "BUNDLE_SHARED") {
-                val asset = if (mode == "BUNDLE_CONFLICT") "spiders/bundle_conflict.zip" else "spiders/bundle_shared.zip"
-                val bundleBytes = assets.open(asset).use { it.readBytes() }
-                val bundleMd5 = JarIntegrity.md5Hex(bundleBytes)
-                val bundleUrl = probe.jarUrl(asset.substringAfterLast('/'))
-                val field = "$bundleUrl;md5;$bundleMd5"
-                Log.i(TAG, "[CHECK] bundle drill mode=$mode url=$field bytes=${bundleBytes.size}")
-                val drillOutcome = try {
-                    AppState.loadCspSource(
-                        context = this@VodActivity,
-                        api = "csp_Demo",
-                        spiderField = field,
-                        ext = "api=${AppState.DEMO_DYNAMIC_API}&post=${probe.postEchoUrl}",
-                        ttlMs = -1L,
-                    )
-                    "loaded"
-                } catch (e: Exception) {
-                    e.message ?: "未知错误"
-                }
-                labelState = sourceLabel()
-                if (mode == "BUNDLE_CONFLICT") {
-                    // 必须是「致命冲突」被点名拒绝，而不是别的加载失败
-                    val rejected = drillOutcome.contains("同名类冲突") || drillOutcome.contains("入口类重复")
-                    Log.i(TAG, "[CHECK] bundle conflict verdict rejected=$rejected msg=${drillOutcome.take(160)}")
-                    return@withContext if (rejected) {
-                        "bundle 冲突已拒绝：入口类 Demo 在两个 jar 重复，已回退演示源"
-                    } else {
-                        "bundle 冲突未按预期拒绝：$drillOutcome"
-                    }
-                }
-                return@withContext "bundle 共享 loader 演示：drill=$drillOutcome 当前源=$labelState"
-            }
-
-            if (mode == "CACHE_CLEAR") {
-                val n = AppState.clearJarCache(this@VodActivity)
-                return@withContext "已清空 jar 缓存：$n 个文件 · ${AppState.jarCacheStats(this@VodActivity)}"
-            }
-
-            // 第三方垫片演练：csp_ThirdParty 按约定推导入口类，jar 里只用 gson/jsoup/okhttp3。
-            // 数据全部走回环端点，不依赖外网；状态行写清三套库由宿主 dex 提供。
-            if (mode == "CSP_SHIM") {
-                val shimBytes = assets.open("spiders/thirdparty_spider.jar").use { it.readBytes() }
-                val shimMd5 = JarIntegrity.md5Hex(shimBytes)
-                val shimUrl = probe.jarUrl("thirdparty_spider.jar")
-                val ext = "api=${AppState.DEMO_DYNAMIC_API}" +
-                    "&json=${probe.shimJsonUrl}&html=${probe.shimHtmlUrl}" +
-                    "&post=${probe.postEchoUrl}&play=${probe.guardedUrl}"
-                Log.i(TAG, "[CHECK] thirdparty drill spider=$shimUrl;md5;$shimMd5 ext=$ext")
-                AppState.loadCspSource(
-                    context = this@VodActivity,
-                    api = "csp_ThirdParty",
-                    spiderField = "$shimUrl;md5;$shimMd5",
-                    ext = ext,
-                )
-                labelState = sourceLabel()
-                Log.i(TAG, "[CHECK] thirdparty source ready label=$labelState")
-                return@withContext "垫片已加载：gson/jsoup/okhttp3 均由宿主 dex 提供"
-            }
-
-            val bytes = assets.open(CSP_JAR_ASSET).use { it.readBytes() }
-            val md5 = JarIntegrity.md5Hex(bytes)
-            val url = probe.jarUrl(CSP_JAR_NAME)
-            val spiderField = "$url;md5;$md5"
-
-            if (mode == "CSP_RESUME") {
-                val store = JarCacheStore.forContext(this@VodActivity)
-                store.clear(url, md5)
-                // 端口每次启动都变，上一轮遗留的半成品谁也认领不到，演练前一起清掉
-                store.clearAllParts()
-                probe.armCut(times = 1, eachBytes = RESUME_CUT_BYTES)
-                Log.i(
-                    TAG,
-                    "[CHECK] resume drill: 清空该地址缓存，并让下一次请求在 $RESUME_CUT_BYTES B 处断开",
-                )
-                val drill = JarFetcher.fetch(
-                    store = store,
-                    delivery = JarDelivery(url = url, md5 = md5),
-                    ttlMs = -1L,
-                    log = { msg -> Log.i(TAG, "[CHECK] drill $msg") },
-                )
-                Log.i(TAG, "[CHECK] resume drill result: ${drill.describe()}")
-                // 续传完成的证据是「reused > 0 且 attempts > 1」：
-                // 只有真正从断点接上，才会既多发一次请求又少下了字节
-                val ok = drill.resumedFrom > 0 && drill.attempts > 1
-                return@withContext if (ok) {
-                    "续传演练成功：第 ${drill.attempts} 次请求从 ${drill.resumedFrom}B 续上，共 ${drill.bytes.size}B"
-                } else {
-                    "续传演练未触发：attempts=${drill.attempts} resumed=${drill.resumedFrom}B（断流开关可能没打上）"
-                }
-            }
-
-            // 跨进程续传 · 第一阶段：制造一个「进程被杀后」的半成品现场。
-            // 故意让断流只发生一次且不做兜底（缓存也清掉），于是 fetch 抛错、半成品留在磁盘上。
-            // 此时外部把 App 进程杀掉；重启后回环服务换新端口，地址与这里记录的不同。
-            if (mode == "CSP_SPLIT_PREP") {
-                val store = JarCacheStore.forContext(this@VodActivity)
-                store.clear(url, md5)
-                probe.armCut(times = 1, eachBytes = RESUME_CUT_BYTES)
-                Log.i(TAG, "[CHECK] split prepare: url=$url md5=$md5 断流@${RESUME_CUT_BYTES}B 且不重试不兜底")
-                val single = RetryPolicy(maxAttempts = 1) // 断流后不再重试，把半成品原样留在磁盘
-                val thrown = try {
-                    JarFetcher.fetch(
-                        store = store,
-                        delivery = JarDelivery(url = url, md5 = md5),
-                        ttlMs = -1L,
-                        policy = single,
-                        log = { msg -> Log.i(TAG, "[CHECK] split prep $msg") },
-                    )
-                    null
-                } catch (e: Exception) {
-                    e
-                }
-                val kept = store.partBytes(url, md5)
-                val meta = store.partState(url, md5)
-                Log.i(
-                    TAG,
-                    "[CHECK] split prepare done: kept=${kept}B etag=${meta?.etag?.take(16) ?: "-"} " +
-                        "url=$url thrown=${thrown?.javaClass?.simpleName ?: "无"}",
-                )
-                return@withContext if (kept > 0L) {
-                    "已留下 ${kept}B 半成品（等进程被杀）。现在杀掉 App 进程，重开后点「跨进程续传」"
-                } else {
-                    "准备失败：磁盘上没有半成品（${thrown?.message ?: "断流未生效"}）"
-                }
-            }
-
-            // 跨进程续传 · 第二阶段：进程重启后，回环服务换了端口，url 与第一阶段不同。
-            // 按 md5 寻址的半成品仍然能找到；ResumePlanner 跨地址续传，靠 If-Range + Content-Range 防拼接。
-            if (mode == "CSP_SPLIT_RESUME") {
-                val store = JarCacheStore.forContext(this@VodActivity)
-                val before = store.partState(url, md5)
-                Log.i(
-                    TAG,
-                    "[CHECK] split resume: 新进程 url=$url 找到半成品=${before?.downloadedBytes ?: 0}B " +
-                        "来自=${before?.url?.takeLast(38) ?: "-"} md5一致=${before?.declaredMd5.equals(md5, true)}",
-                )
-                AppState.loadCspSource(
-                    context = this@VodActivity,
-                    api = CSP_API,
-                    spiderField = spiderField,
-                    ext = "api=${AppState.DEMO_DYNAMIC_API}&post=${probe.postEchoUrl}",
-                    ttlMs = JarCachePolicy.DEFAULT_TTL_MS,
-                )
-                labelState = sourceLabel()
-                val o = AppState.lastCspFetch
-                if (o == null || before == null || o.resumedFrom <= 0L) {
-                    return@withContext "跨进程续传未触发：${o?.describe() ?: "无取用结果"} 半成品=${before?.downloadedBytes ?: 0}B"
-                }
-                Log.i(TAG, "[CHECK] split resume result: ${o.describe()} from=${before.url} to=$url")
-                return@withContext "跨进程续传成功：新地址从 ${o.resumedFrom}B 续上，共 ${o.bytes.size}B（${o.describe()}）"
-            }
-
-            // 离线兜底演练：先确保缓存里有一份完整的，再把回环服务停掉，制造「网络全挂」。
-            // 端口不变意味着缓存 key 不变，于是这次必然只能靠过期缓存起来
-            if (mode == "CSP_OFFLINE") {
-                val store = JarCacheStore.forContext(this@VodActivity)
-                JarFetcher.fetch(
-                    store = store,
-                    delivery = JarDelivery(url = url, md5 = md5),
-                    ttlMs = JarCachePolicy.DEFAULT_TTL_MS,
-                    log = { msg -> Log.i(TAG, "[CHECK] offline prime $msg") },
-                )
-                probe.stop()
-                Log.i(TAG, "[CHECK] offline drill: 回环服务已停，接下来只允许用缓存起来")
-                AppState.loadCspSource(
-                    context = this@VodActivity,
-                    api = CSP_API,
-                    spiderField = spiderField,
-                    ext = "api=${AppState.DEMO_DYNAMIC_API}&post=${probe.postEchoUrl}",
-                    ttlMs = -1L,
-                )
-                labelState = sourceLabel()
-                val o = AppState.lastCspFetch
-                Log.i(TAG, "[CHECK] offline drill result: stale=${o?.usedStale} verdict=${o?.verdict?.label} ${o?.describe()}")
-                return@withContext if (o?.usedStale == true) {
-                    "离线兜底成功：网络全挂仍用过期缓存起了源（${o.bytes.size}B, verdict=${o.verdict.label}）"
-                } else {
-                    "离线兜底未触发：usedStale=${o?.usedStale} verdict=${o?.verdict?.label}（缓存可能刚被清掉）"
-                }
-            }
-
-            val ttl = if (mode == "CSP_STALE") -1L else JarCachePolicy.DEFAULT_TTL_MS
-            Log.i(TAG, "[CHECK] csp spider field=$spiderField asset=${bytes.size}B ttl=$ttl")
-            AppState.loadCspSource(
-                context = this@VodActivity,
-                api = CSP_API,
-                spiderField = spiderField,
-                ext = "api=${AppState.DEMO_DYNAMIC_API}&post=${probe.postEchoUrl}",
-                ttlMs = ttl,
-            )
-            labelState = sourceLabel()
-            val cache = AppState.jarCacheStats(this@VodActivity)
-            Log.i(TAG, "[CHECK] csp source ready label=$labelState cache=$cache")
-            when (mode) {
-                "CSP_STALE" -> "已强制重验并重新下载（ttl<0）· $cache"
-                else -> "CSP 远程 jar 已加载：$CSP_API → 推导入口类 · $cache"
-            }        } catch (e: Exception) {
-            Log.e(TAG, "[CHECK] csp source failed err=${e.javaClass.simpleName}: ${e.message}")
-            labelState = sourceLabel()
-            e.message?.take(200) ?: "加载失败"
-        }
+        else -> "内置演示片单"
     }
 
     /**
@@ -758,6 +326,11 @@ class VodActivity : ComponentActivity() {
      * 用户分不清该点刷新还是该换源。
      */
     private suspend fun loadCatalog(): CatalogLoad {
+        // 冷启动第一件事：把上次成功的片单先摆上屏，不等配置恢复也不等网络。
+        // 实测网络片单要 20 多秒才回来，空等就是一片空白。
+        if (catalogState == null) {
+            catalogCache.peekLatest()?.let { catalogState = it }
+        }
         // 杀进程重进时，启动恢复可能还在联网拉配置。先等它落地，
         // 否则首屏会用演示源拉一遍片单，用户以为"自动恢复没生效"。
         // 幂等：已恢复完或没配地址时立即返回。
@@ -887,61 +460,6 @@ class VodActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * 解析链路端到端验证（仅 adb intent 触发，不在 UI 暴露）。
-     *
-     * 走的是 App 正常路径的同一套组件：AppState.loadRealSource → spider.detailContent →
-     * spider.playerContent → dispatcher.dispatch，只是把结果打到 logcat 而不直接开播放器。
-     * 这样验证的是「真实站线路 → 分享页 → m3u8」这条此前只在单测里跑过的链路。
-     */
-    private suspend fun runParseVerification(configUrl: String, vodId: String) = withContext(Dispatchers.IO) {
-        try {
-            AppState.loadRealSource(configUrl, this@VodActivity)
-            Log.i(TAG, "[VERIFY] source ready real=${AppState.isReal} parsers=${AppState.source.dispatcher.resolverNames}")
-
-            val spider = AppState.source.spider
-            val dispatcher = AppState.source.dispatcher
-            // 没指定 id 就用片单第一条，避免把真实 id 硬编码进 App
-            val targetId = vodId.ifBlank {
-                spider.homeContent().firstOrNull()?.id.orEmpty()
-            }
-            if (targetId.isBlank()) {
-                Log.e(TAG, "[VERIFY] no vod id available")
-                return@withContext
-            }
-            val detail = spider.detailContent(targetId)
-            if (detail == null) {
-                Log.e(TAG, "[VERIFY] detail null id=$targetId")
-                return@withContext
-            }
-            Log.i(TAG, "[VERIFY] detail name=${detail.vod.name} id=$targetId lines=${detail.lines.size}")
-
-            detail.lines.forEachIndexed { li, line ->
-                val episode = line.episodes.firstOrNull() ?: return@forEachIndexed
-                val content = spider.playerContent(line.flag, episode.url)
-                val needParse = dispatcher.needParse(content, line.flag)
-                Log.i(
-                    TAG,
-                    "[VERIFY] line=$li flag=${line.flag} needParse=$needParse parse=${content.parse} " +
-                        "url=${content.url.take(120)}",
-                )
-                try {
-                    val result = dispatcher.dispatch(content, line.flag)
-                    Log.i(
-                        TAG,
-                        "[VERIFY] line=$li OK mode=${result.mode} via=${result.via} " +
-                            "url=${result.url.take(160)} headers=${result.headers.keys}",
-                    )
-                } catch (e: Exception) {
-                    Log.w(TAG, "[VERIFY] line=$li FAIL ${e.javaClass.simpleName}: ${e.message}")
-                }
-            }
-            Log.i(TAG, "[VERIFY] done")
-        } catch (e: Exception) {
-            Log.e(TAG, "[VERIFY] aborted ${e.javaClass.simpleName}: ${e.message}")
-        }
-    }
-
     /** 片单点条目：已知 Vod，直接进详情。 */
     private fun openDetail(vod: Vod) {
         lifecycleScope.launch { openDetailById(vod.id, vod.name) }
@@ -1057,13 +575,6 @@ class VodActivity : ComponentActivity() {
     companion object {
         const val TAG = "MediaHub"
 
-        /** csp 演示用的 jar 与站点名：配置里只写 `csp_Demo`，类名靠推导。 */
-        private const val CSP_JAR_NAME = "catvod_spider.jar"
-        private const val CSP_JAR_ASSET = "spiders/$CSP_JAR_NAME"
-        private const val CSP_API = "csp_Demo"
-
-        /** 断流演练的断点位置：要明显小于 jar 体积，否则等于没断。 */
-        private const val RESUME_CUT_BYTES = 1000
     }
 }
 
@@ -1080,6 +591,9 @@ fun VodScreen(
     resumableFavorites: Set<String>,
     /** 其它站点的收藏条数：换源后要解释，不能让收藏「凭空消失」。 */
     otherSiteFavorites: Int,
+    /** 由 Activity 持有：冷启动时先注入上次快照，网络回来再替换。 */
+    catalog: CatalogLoad?,
+    onCatalogLoaded: (CatalogLoad) -> Unit,
     catalogLoader: suspend () -> CatalogLoad,
     onSearch: suspend (String) -> SearchOutcome,
     onCategoryPage: suspend (VodCategory, Int) -> VodPage,
@@ -1092,12 +606,10 @@ fun VodScreen(
     reloadToken: Int,
     /** 配置源只在设置页改；点播页这一行只是入口。 */
     onOpenSettings: () -> Unit,
-    onLoadDynamic: suspend (String) -> String,
     onOpenHome: () -> Unit = {},
     onOpenLive: () -> Unit = {},
 ) {
     var keyword by remember { mutableStateOf("") }
-    var catalogLoad by remember { mutableStateOf<CatalogLoad?>(null) }
     var outcome by remember { mutableStateOf<SearchOutcome?>(null) }
     var status by remember { mutableStateOf("") }
     // 收藏视图。它和搜索、分类三者互斥：同一个列表位置只能有一个数据源，
@@ -1210,7 +722,7 @@ fun VodScreen(
     androidx.compose.runtime.LaunchedEffect(reloadToken) {
         // reloadToken 变化 = 设置页换过配置源，片单必须按新源重拉；
         // 首次进入（0）也走这里，不要另开一个 LaunchedEffect(Unit) 重复请求一次。
-        catalogLoad = catalogLoader()
+        onCatalogLoaded(catalogLoader())
     }
 
     // 三个视图共用同一个列表位置：搜索结果 > 分类分页 > 首页片单。
@@ -1218,7 +730,7 @@ fun VodScreen(
     val shown = when {
         outcome != null -> outcome!!.results
         category != null -> pageItems
-        else -> catalogLoad?.items.orEmpty()
+        else -> catalog?.items.orEmpty()
     }
 
     Scaffold(
@@ -1337,11 +849,11 @@ fun VodScreen(
                         status = "刷新片单..."
                         scope.launch {
                             val load = catalogLoader()
-                            catalogLoad = load
+                            onCatalogLoaded(load)
                             outcome = null
                             status = when {
                                 load.failed -> "片单拉取失败：${shortError(load.error)}"
-                                load.fromCache -> "断网中，显示的是${load.ageLabel()}保存的列表（${load.items.size} 条）"
+                                load.fromCache -> "${load.error.orEmpty().ifBlank { "站点暂时没返回" }}，显示的是${load.ageLabel()}保存的列表（${load.items.size} 条）"
                                 load.items.isEmpty() -> "这个站没有返回片单内容"
                                 else -> "片单已更新：${load.items.size} 条"
                             }
@@ -1477,10 +989,10 @@ fun VodScreen(
             // 分类为空由页脚解释，都不该再叠一行把列表往下顶。
             // 硬约束：最多一行 bodySmall，否则多出来的行会把下方列表顶出屏幕。
             if (browsing) {
-                catalogLoad?.let { load ->
+                catalog?.let { load ->
                     val hint = when {
                         load.failed -> "片单拉取失败：${shortError(load.error)}　点「刷新片单」重试"
-                        load.fromCache -> "断网中，显示的是${load.ageLabel()}保存的列表"
+                        load.fromCache -> "${load.error.orEmpty().ifBlank { "站点暂时没返回" }}，显示的是${load.ageLabel()}保存的列表"
                         load.items.isEmpty() -> "这个站没有返回片单内容，可点「刷新片单」重试"
                         else -> null
                     }

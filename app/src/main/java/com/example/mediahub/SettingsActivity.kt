@@ -5,9 +5,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,7 +24,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,8 +31,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
@@ -47,36 +42,31 @@ import com.example.mediahub.ui.theme.MediaCard
 import com.example.mediahub.ui.theme.SectionHeader
 import com.example.mediahub.ui.theme.StatusLine
 import com.example.mediahub.ui.theme.StatusTone
-import com.example.mediahub.ui.theme.Tag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 设置页：把原来分散在三个入口的配置收到一处。
- *
- * 之前首页底部是「点播 / 线路 / 直播源」，用户的感受是「点进去其实算同一个配置」——
- * 事实上有两套独立的源，只是入口名字没把边界说清：
+ * 设置页：两套彼此独立的源收到一处。
  *
  * | 段落 | 存哪儿 | 影响什么 |
  * |---|---|---|
  * | 点播配置源 | `VodSourceStore` + `AppConfigCache` | 点播片单、详情、播放 |
- * | 直播订阅源 | `LiveSourceStore` | 首页频道列表 |
- * | 配置内线路 | 当前配置的 `urls[]` | 换哪个仓库的配置生效 |
+ * | 直播订阅源 | `LiveSourceStore` | 电视TV 频道列表 |
  *
- * 所以这一页按「改动影响哪块内容」分段，而不是按页面历史分段。
+ * 「配置内线路」已移除：真实配置下 `urls[]` 为空（界面显示 0 条 / 未加载），
+ * 这一段对用户没有任何作用，徒增困惑。
  *
  * adb 入口（中文地址没法用 input text 敲）：`--es vodUrl <地址>`、`--es liveUrl <地址>`。
  */
 class SettingsActivity : ComponentActivity() {
 
-    /** 回前台 +1，重读 AppState：在点播页加载过源、或在别处切过线路，这里要跟着变。 */
+    /** 回前台 +1，重读 AppState：在点播页加载过源，这里要跟着变。 */
     private val version = mutableStateOf(0)
 
     private val vodMsg = mutableStateOf("")
     private val liveMsg = mutableStateOf("")
-    private val lineMsg = mutableStateOf("")
-    /** 哪一段正在忙："vod" / "live" / "line"，空串表示都空闲。 */
+    /** 哪一段正在忙："vod" / "live"，空串表示都空闲。 */
     private val busy = mutableStateOf("")
 
     override fun onResume() {
@@ -93,7 +83,6 @@ class SettingsActivity : ComponentActivity() {
                     version = version.value,
                     vodMsg = vodMsg.value,
                     liveMsg = liveMsg.value,
-                    lineMsg = lineMsg.value,
                     busy = busy.value,
                     onLoadVod = { url, name -> lifecycleScope.launch { loadVod(url, name) } },
                     onClearVod = {
@@ -110,7 +99,6 @@ class SettingsActivity : ComponentActivity() {
                         Log.i(TAG, "[CHECK] settings live source cleared")
                         version.value += 1
                     },
-                    onSwitchLine = { index -> lifecycleScope.launch { switchLine(index) } },
                     onOpenHome = { openTab(HomeActivity::class.java) },
                     onOpenLive = { openTab(MainActivity::class.java) },
                     onOpenVod = { openTab(VodActivity::class.java) },
@@ -187,21 +175,6 @@ class SettingsActivity : ComponentActivity() {
         busy.value = ""
     }
 
-    private suspend fun switchLine(index: Int) {
-        busy.value = "line"
-        lineMsg.value = "切换中…"
-        val result = withContext(Dispatchers.IO) { runCatching { AppState.switchLine(index) } }
-        result.onSuccess { msg ->
-            lineMsg.value = msg
-            Log.i(TAG, "[CHECK] settings line switched: $msg")
-            version.value += 1
-        }.onFailure { e ->
-            lineMsg.value = "切换失败：${e.message ?: e.javaClass.simpleName}"
-            Log.e(TAG, "[CHECK] settings line switch failed: ${e.message}")
-        }
-        busy.value = ""
-    }
-
     companion object {
         const val TAG = "MediaHub"
 
@@ -218,13 +191,11 @@ fun SettingsScreen(
     version: Int,
     vodMsg: String,
     liveMsg: String,
-    lineMsg: String,
     busy: String,
     onLoadVod: (url: String, name: String) -> Unit,
     onClearVod: () -> Unit,
     onLoadLive: (url: String) -> Unit,
     onClearLive: () -> Unit,
-    onSwitchLine: (index: Int) -> Unit,
     onOpenHome: () -> Unit = {},
     onOpenLive: () -> Unit = {},
     onOpenVod: () -> Unit = {},
@@ -238,8 +209,6 @@ fun SettingsScreen(
     var vodName by remember(version) { mutableStateOf(vodStore.customName()) }
     var liveUrl by remember(version) { mutableStateOf(liveStore.url()) }
 
-    val lines = remember(version, lineMsg) { AppState.lines() }
-    val active = remember(version, lineMsg) { AppState.activeLineName() }
     val sourceTitle = remember(version) { AppState.sourceTitle }
     val configUrl = remember(version) { AppState.realConfigUrl }
     val liveCustom = remember(version) { liveStore.hasCustom() }
@@ -405,75 +374,6 @@ fun SettingsScreen(
                         }
                     }
                     MessageLine(liveMsg)
-                }
-            }
-
-            // ── 3. 配置内线路 ──
-            item {
-                SectionCard(
-                    title = "配置内线路（${lines.size}）",
-                    hint = "同一份配置里的多个仓库（urls[]）。切换后点播片单会换成另一套站点，" +
-                        "收藏按站点分开记，换线不会串。",
-                ) {
-                    Text(
-                        "当前生效：$active",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    lines.forEachIndexed { index, (name, url) ->
-                        val isActive = name == active
-                        // 当前线路整行高亮：原来只把名字染蓝，行数一多就找不到「现在用的是哪条」
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.small)
-                                .background(
-                                    if (isActive) {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    } else {
-                                        androidx.compose.ui.graphics.Color.Transparent
-                                    },
-                                )
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    url,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (isActive) {
-                                Tag("当前", color = MaterialTheme.colorScheme.primary)
-                            } else {
-                                TextButton(
-                                    onClick = { onSwitchLine(index) },
-                                    enabled = busy.isEmpty(),
-                                ) {
-                                    Text(
-                                        if (busy == "line") "…" else "切换",
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    MessageLine(lineMsg)
                 }
             }
 
