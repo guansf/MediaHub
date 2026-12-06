@@ -1082,6 +1082,8 @@ fun VodScreen(
                                     }
                                 }
                             }
+                            // 最后一行不足 3 张时用空位补齐，否则 weight(1f) 会把剩下的海报撑满整行
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                     // 分页页脚。做成「手动加载更多」而不是滚动到底自动翻页：
