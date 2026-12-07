@@ -211,10 +211,16 @@ class PlayerActivity : ComponentActivity() {
         if (hasFocus) hidePlayerStatusBars(this)
     }
 
-    override fun onStop() {
-        // 后台播放期间服务还在放，这里只落一次进度与观看记录，供首页「继续观看」立刻可见
+    /**
+     * 离开播放页前落一次进度与观看记录，供首页「继续观看」立刻可见。
+     *
+     * 必须在 onPause 写而不是 onStop：返回首页时对方 onResume 早于本页 onStop，
+     * 写到 onStop 就赶不上首页那次刷新 —— 刚看的片子回首页看不到排在最前，
+     * 要再进出一次才更新。切后台（Home/锁屏）也会先走 onPause，覆盖到。
+     */
+    override fun onPause() {
         PlaybackBridge.current()?.saveProgressAndRecord()
-        super.onStop()
+        super.onPause()
     }
 
     override fun onDestroy() {

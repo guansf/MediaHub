@@ -119,4 +119,94 @@ class WatchHistoryTest {
         assertEquals(0, history.size())
         assertNull(history.latest())
     }
+
+    // ---- 首页「继续观看」的取数：按剧去重 + 放开条数 ----
+
+    private fun vodRecord(
+        title: String,
+        vodId: String = "",
+        url: String = title,
+        pos: Long = 60_000L,
+        dur: Long = 2_700_000L,
+        kind: WatchKind = WatchKind.VOD,
+    ) = WatchRecord(
+        key = url,
+        title = title,
+        url = url,
+        kind = kind,
+        positionMs = pos,
+        durationMs = dur,
+        updatedAt = 1_000L,
+        vodId = vodId,
+    )
+
+    @Test
+    fun `同一部剧的多集只留最近一集`() {
+        val history = WatchHistory()
+        // upsert 头插：先看第 1 集，再看第 2 集，第 2 集在最前
+        history.upsert(vodRecord("庆余年 · 第1集", vodId = "88", url = "ep1"))
+        history.upsert(vodRecord("庆余年 · 第2集", vodId = "88", url = "ep2"))
+
+        val picked = history.resumableBySeries(limit = 10)
+        assertEquals(1, picked.size, "同一部剧的几集不能各占一条")
+        assertEquals("庆余年 · 第2集", picked.first().title, "留下的是最近看的那一集")
+    }
+
+    @Test
+    fun `老记录没有 vodId 时按剧名去重`() {
+        val history = WatchHistory()
+        history.upsert(vodRecord("狂飙 · 第1集", url = "a1"))
+        history.upsert(vodRecord("狂飙 · 第2集", url = "a2"))
+        history.upsert(vodRecord("漫长的季节 · 第4集", url = "b4"))
+
+        assertEquals(
+            listOf("漫长的季节 · 第4集", "狂飙 · 第2集"),
+            history.resumableBySeries(limit = 10).map { it.title },
+        )
+    }
+
+    @Test
+    fun `不同剧全部保留且不再被截到三条`() {
+        val history = WatchHistory()
+        repeat(6) { i -> history.upsert(vodRecord("片子$i", vodId = "id$i", url = "u$i")) }
+
+        val picked = history.resumableBySeries(limit = 10)
+        assertEquals(6, picked.size)
+        assertEquals("片子5", picked.first().title, "最近看的排最前")
+    }
+
+    @Test
+    fun `超出上限按最近优先截断`() {
+        val history = WatchHistory()
+        repeat(15) { i -> history.upsert(vodRecord("片子$i", vodId = "id$i", url = "u$i")) }
+        assertEquals(10, history.resumableBySeries(limit = 10).size)
+    }
+
+    @Test
+    fun `看完的和刚点开的都不进继续观看`() {
+        val history = WatchHistory()
+        history.upsert(vodRecord("看完了", vodId = "a", pos = 2_700_000L, url = "u1"))
+        history.upsert(vodRecord("刚点开", vodId = "b", pos = 500L, url = "u2"))
+        history.upsert(vodRecord("看了一半", vodId = "c", pos = 1_200_000L, url = "u3"))
+        history.upsert(vodRecord("直播", kind = WatchKind.LIVE, pos = 0L, dur = 0L, url = "u4"))
+
+        assertEquals(listOf("看了一半"), history.resumableBySeries(limit = 10).map { it.title })
+    }
+
+    @Test
+    fun `seriesKey 优先 vodId 再退回标题`() {
+        assertEquals(
+            vodRecord("某剧 · 第1集", vodId = "42", url = "x").seriesKey(),
+            vodRecord("某剧 · 第9集", vodId = "42", url = "y").seriesKey(),
+            "同 vodId 的两集必须同 key",
+        )
+        assertEquals(
+            vodRecord("某剧 · 第1集", url = "x").seriesKey(),
+            vodRecord("某剧 · 第9集", url = "y").seriesKey(),
+            "老记录没有 vodId，退回标题前缀",
+        )
+        assertTrue(
+            vodRecord("某剧", url = "x").seriesKey() != vodRecord("别的剧", url = "y").seriesKey(),
+        )
+    }
 }

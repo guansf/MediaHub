@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -148,13 +150,16 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
-    /** 刚播完一集回首页，继续观看要立刻变成新的那条。 */
+    /**
+     * 刚播完一集回首页，继续观看要立刻变成新的那条。
+     *
+     * 只取点播、按剧去重：连看三集同一部剧只占一个位置，
+     * 否则「继续观看」永远只有那一部剧的几集，看着像只记住了三个视频。
+     */
     private fun refreshResume() {
-        val records = WatchHistoryStore.get(this).all()
-            .filter { it.kind == WatchKind.VOD && it.resumable() }
-            .take(3)
+        val records = WatchHistoryStore.get(this).resumableVod(RESUME_LIMIT)
         resumeRecords = records
-        Log.i(TAG, "[CHECK] home resume entries=${records.map { it.title }}")
+        Log.i(TAG, "[CHECK] home resume entries=${records.size} ${records.map { it.title }}")
     }
 
     /** 片单来自点播页同一份缓存：首页与点播页看到的列表必须一致。 */
@@ -206,23 +211,23 @@ class HomeActivity : ComponentActivity() {
         if (missing.isEmpty()) return
         val store = WatchHistoryStore.get(this)
         lifecycleScope.launch {
+            // 串行：没海报的都是老记录，一条条补；并发十条会同时打站点搜索，
+            // 冷启动本来就在抢带宽（这台机器上片单要 20 多秒才回来）
             missing.forEach { record ->
-                launch(Dispatchers.IO) {
-                    val base = record.title.substringBefore(" · ")
-                    val pic = try {
+                val base = record.title.substringBefore(" · ")
+                val pic = withContext(Dispatchers.IO) {
+                    try {
                         val results = AppState.searchService.search(base).results
                         results.firstOrNull { it.name == base && it.pic.isNotBlank() }?.pic
                             ?: results.firstOrNull { it.pic.isNotBlank() }?.pic.orEmpty()
                     } catch (_: Exception) {
                         ""
                     }
-                    if (pic.isBlank()) return@launch
-                    store.updatePic(record.key, pic)
-                    withContext(Dispatchers.Main) {
-                        resumeRecords = resumeRecords.map {
-                            if (it.key == record.key) it.copy(pic = pic) else it
-                        }
-                    }
+                }
+                if (pic.isBlank()) return@forEach
+                store.updatePic(record.key, pic)
+                resumeRecords = resumeRecords.map {
+                    if (it.key == record.key) it.copy(pic = pic) else it
                 }
             }
         }
@@ -331,6 +336,14 @@ class HomeActivity : ComponentActivity() {
 
     companion object {
         const val TAG = "MediaHub"
+
+        /**
+         * 「继续观看」最多显示几条。
+         *
+         * 原来是 3，写死在 refreshResume 里——历史存了 30 条也只看得到 3 条。
+         * 横向可滑，一屏露 3 张半，10 条够翻两三下又不会滑不到头。
+         */
+        private const val RESUME_LIMIT = 10
 
         /** 首页/搜索点到条目时，直接进点播页的详情，不让用户再找一遍片名。 */
         fun detailIntent(context: Context, vodId: String): Intent =
@@ -566,10 +579,20 @@ fun HomeScreen(
             if (resumeRecords.isNotEmpty() && outcome == null && category == null) {
                 item {
                     Column(Modifier.padding(horizontal = 16.dp)) {
-                        SectionHeader(title = "继续观看", trailing = "${resumeRecords.size} 条")
+                        SectionHeader(title = "继续观看", trailing = "最近 ${resumeRecords.size} 条")
                         Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(resumeRecords) { record ->
+                        val resumeListState = rememberLazyListState()
+                        // 置顶项换了（刚看完一部回首页）就把列表拉回起点：
+                        // 否则停在原来的滑动位置，新记录正好落在屏幕外，看着像没更新
+                        LaunchedEffect(resumeRecords.firstOrNull()?.key) {
+                            if (resumeRecords.isNotEmpty()) resumeListState.scrollToItem(0)
+                        }
+                        LazyRow(
+                            state = resumeListState,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            // key 用记录主键：补海报、换集后重排，卡片不会整行重建
+                            items(resumeRecords, key = { it.key }) { record ->
                                 // 记录自带海报是新路径；老记录没有 pic，才退回片单按剧名找。
                                 // 片名带「· 第 N 集」后缀，必须去掉再比，否则永远匹配不上。
                                 val base = record.title.substringBefore(" · ")
@@ -577,9 +600,12 @@ fun HomeScreen(
                                     ?: allItems.firstOrNull { it.name == base || base.startsWith(it.name) }
                                 val poster = record.pic.ifBlank { fallback?.pic.orEmpty() }
                                 ResumeCard(
-                                    title = record.title,
+                                    title = record.title.substringBefore(" · "),
+                                    // 集数单独给：按剧去重后一行只剩一部剧，卡片宽度不够把
+                                    // 「剧名 · 第N集」整串放下，截断后就看不出续的是哪一集
+                                    episode = record.title.substringAfter(" · ", "").trim(),
                                     pic = poster,
-                                    progress = record.progressLabel(),
+                                    progress = record.positionLabel(),
                                     percent = record.percent() ?: 0,
                                     onClick = { onResumePlay(record) },
                                 )
@@ -749,6 +775,7 @@ private fun HomeBanner(
 @Composable
 private fun ResumeCard(
     title: String,
+    episode: String,
     pic: String,
     progress: String,
     percent: Int,
@@ -756,7 +783,8 @@ private fun ResumeCard(
 ) {
     Card(
         Modifier
-            .width(104.dp)
+            // 116 而不是 104：按剧去重后标题要能看出「第几集」，窄一点就被省略掉
+            .width(116.dp)
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
     ) {
@@ -764,20 +792,20 @@ private fun ResumeCard(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(70.dp)
                     .background(MediaHubColors.SurfaceMuted),
             ) {
+                // 首字兜底垫在图片下方：海报还在下、或者防盗链拿不到时，
+                // 显示的是一块和剧名对得上的色底，而不是无信息的灰块
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = title.take(1),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White.copy(alpha = 0.82f),
+                    )
+                }
                 if (pic.isNotBlank()) {
                     PosterImage(url = pic, contentDescription = title, modifier = Modifier.fillMaxSize())
-                } else {
-                    // 搜索也没补到图时给个片名首字，别留一块灰空白让人以为是加载失败
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = title.substringBefore(" · ").take(1),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color.White.copy(alpha = 0.82f),
-                        )
-                    }
                 }
             }
             Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -788,10 +816,12 @@ private fun ResumeCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    progress,
+                    // 单集片没有「· 第N集」，只显示进度
+                    text = if (episode.isBlank()) progress else "$episode · $progress",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
                 Box(

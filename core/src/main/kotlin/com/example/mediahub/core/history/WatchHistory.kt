@@ -33,6 +33,19 @@ data class WatchRecord(
      */
     val pic: String = "",
 ) {
+    /**
+     * 同属一部剧的标识，用来把「第 1 集、第 2 集、第 3 集」认成同一条。
+     *
+     * 记录是按播放地址存的，换个集就是另一条。首页「继续观看」若照原样铺开，
+     * 连看三集同一部剧就会把整行占满，看起来像只记住了三个视频。
+     * 优先用站点 id（同剧必同 id）；老记录没有 vodId，退回标题去掉「· 第N集」后的部分。
+     */
+    fun seriesKey(): String {
+        if (vodId.isNotBlank()) return "id:$vodId"
+        // 标题形如「剧名 · 第N集」；没带 · 的（单集片）整体就是剧名
+        return "name:" + title.substringBefore(" · ").trim()
+    }
+
     /** 进度百分比 0..100；时长未知（直播）返回 null，UI 不要画进度条。 */
     fun percent(): Int? {
         if (durationMs <= 0L) return null
@@ -46,6 +59,14 @@ data class WatchRecord(
     /** 列表里的进度文案，例如「12:30 / 45:00」；直播给「直播」。 */
     fun progressLabel(): String =
         if (durationMs <= 0L) "直播" else "${clock(positionMs)} / ${clock(durationMs)}"
+
+    /**
+     * 只报当前位置，例如「12:30」。
+     *
+     * 首页「继续观看」卡片很窄，还要和「第170集」挤在同一行，带上总时长必然截断。
+     * 占比由卡片下方的进度条表达，总时长点进详情就能看到。
+     */
+    fun positionLabel(): String = if (durationMs <= 0L) "直播" else clock(positionMs)
 
     private fun clock(ms: Long): String {
         val total = ms / 1000
@@ -86,6 +107,24 @@ class WatchHistory(private val maxEntries: Int = 30) {
     /** 可续播的记录，按最近优先。直播没有时长，天然被过滤掉。 */
     fun resumable(limit: Int = 10): List<WatchRecord> =
         items.filter { it.resumable() }.take(limit.coerceAtLeast(0))
+
+    /**
+     * 可续播记录，同一部剧只留最近看的那一集，按最近优先。
+     *
+     * 「继续观看」要的是「还有哪些片子没看完」，不是「播过哪些集」。
+     * [items] 本身已按时间倒序，所以第一次遇到某个 seriesKey 的就是最新的那条。
+     */
+    fun resumableBySeries(limit: Int = 10): List<WatchRecord> {
+        val seen = HashSet<String>()
+        val picked = ArrayList<WatchRecord>(limit.coerceAtLeast(0))
+        for (record in items) {
+            if (!record.resumable()) continue
+            if (!seen.add(record.seriesKey())) continue
+            picked.add(record)
+            if (picked.size >= limit) break
+        }
+        return picked
+    }
 
     fun remove(key: String) {
         items.removeAll { it.key == key }

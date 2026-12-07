@@ -58,6 +58,17 @@ class WatchHistoryStore private constructor(context: Context) {
 
     fun all(): List<WatchRecord> = history.all()
 
+    /**
+     * 首页「继续观看」用：只要点播、同一部剧只留最近一集、最近优先。
+     *
+     * 回看记录也可能带时长（同样 resumable），先按全集数取再按类型过滤，
+     * 免得它们先把名额占满。
+     */
+    fun resumableVod(limit: Int): List<WatchRecord> =
+        history.resumableBySeries(limit = history.size())
+            .filter { it.kind == WatchKind.VOD }
+            .take(limit.coerceAtLeast(0))
+
     fun clear() {
         history.clear()
         prefs.edit().remove(KEY_ENTRIES).apply()
