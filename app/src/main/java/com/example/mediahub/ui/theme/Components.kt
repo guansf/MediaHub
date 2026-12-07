@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,8 +30,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.mediahub.R
 
 /**
  * 三个页面共用的视觉组件。
@@ -237,19 +242,22 @@ fun OutlinedBox(
 // ─────────────────────────────────────────────────────────────
 
 /** 底部四个一级入口。三个 Activity 共用，点击跳到对应页面。 */
-enum class AppTab(val label: String, val glyph: String) {
-    HOME("首页", "⌂"),
+enum class AppTab(val label: String, val iconRes: Int) {
+    HOME("首页", R.drawable.ic_tab_home),
     // 这一页是直播电视，菜单名直接叫「电视TV」：
     // 「直播」容易被理解成「正在直播的内容」，和点播页里的直播分类混在一起
-    LIVE("电视TV", "▤"),
-    VOD("点播", "▦"),
-    SETTINGS("设置", "◉"),
+    LIVE("电视TV", R.drawable.ic_tab_tv),
+    VOD("点播", R.drawable.ic_tab_vod),
+    SETTINGS("设置", R.drawable.ic_tab_settings),
 }
 
 /**
- * 常驻底部四 Tab。
+ * 常驻底部四 Tab：悬浮卡片式。
  *
  * 放在 Scaffold 的 bottomBar 里，由各 Activity 传入当前页与跳转回调。
+ * 整条导航是浮在内容上的圆角白卡，选中项图标进橙红实心圆角块、文字转橙红；
+ * 面性图标（filled）选中/未选中只换颜色，不换图形。
+ *
  * 手势区避让：MI 6 gesture 区从 y≈1800 起，bottomBar 自带 navigationBarsPadding，
  * 原型里四 Tab 是常驻的，真机上必须保证第四项「设置」能点到。
  */
@@ -259,17 +267,22 @@ fun AppBottomBar(
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 外层透明容器 + 内嵌悬浮卡片：卡片两侧留出背景，才有「浮起来」的效果
     androidx.compose.material3.Surface(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding(),
-        color = MediaHubColors.Surface,
-        shadowElevation = 8.dp,
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(MediaHubColors.Surface)
+                .border(1.dp, MediaHubColors.Outline, RoundedCornerShape(20.dp))
+                .padding(vertical = 10.dp, horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -278,21 +291,38 @@ fun AppBottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelect(tab) }
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(
-                        text = tab.glyph,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (active) MediaHubColors.Accent else MediaHubColors.TextTertiary,
-                    )
-                    Spacer(Modifier.height(1.dp))
+                    // 选中项图标进橙红实心圆角块；未选中透明底、图标走灰
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (active) MediaHubColors.Accent else Color.Transparent,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(tab.iconRes),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            tint = if (active) {
+                                MediaHubColors.OnAccent
+                            } else {
+                                MediaHubColors.TextTertiary
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                         color = if (active) MediaHubColors.Accent else MediaHubColors.TextSecondary,
                     )
                 }
