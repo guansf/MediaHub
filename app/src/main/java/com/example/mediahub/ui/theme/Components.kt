@@ -345,13 +345,18 @@ fun ChannelTabs(
     }
 }
 
-/** 顶部搜索条：圆角白底 + 占位提示，右侧可选操作图标。 */
+/**
+ * 顶部搜索条（可输入版）。
+ *
+ * 外观与原来的静态胶囊条一致：圆角白底 + 淡边框 + 左侧放大镜，只是中间换成真输入框。
+ * 直播页原来那个「搜索频道 / 节目」点了只打日志、什么都不发生，改成本地实时过滤频道名。
+ */
 @Composable
-fun SearchBar(
-    hint: String,
-    onClick: () -> Unit,
+fun SearchInputBar(
+    value: String,
+    onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    trailing: @Composable (() -> Unit)? = null,
+    hint: String = "搜索",
 ) {
     Row(
         modifier = modifier
@@ -359,7 +364,6 @@ fun SearchBar(
             .clip(RoundedCornerShape(999.dp))
             .background(MediaHubColors.Surface)
             .border(1.dp, MediaHubColors.Outline, RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -369,15 +373,37 @@ fun SearchBar(
             color = MediaHubColors.TextTertiary,
         )
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = hint,
-            style = MaterialTheme.typography.bodySmall,
-            color = MediaHubColors.TextTertiary,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (trailing != null) trailing()
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MediaHubColors.TextTertiary,
+                    maxLines = 1,
+                )
+            }
+            androidx.compose.foundation.text.BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+            )
+        }
+        if (value.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "✕",
+                style = MaterialTheme.typography.bodySmall,
+                color = MediaHubColors.TextTertiary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onValueChange("") }
+                    .padding(2.dp),
+            )
+        }
     }
 }
 
@@ -410,6 +436,15 @@ fun PosterCard(
             .background(fallback)
             .clickable(onClick = onClick),
     ) {
+        // 首字兜底垫在图片下面：没 URL 时它是唯一内容，有 URL 但被防盗链挡掉、
+        // 或者还没加载完时，用户看到的也是首字，而不是一块没有信息量的纯色块。
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = title.take(1),
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color.White.copy(alpha = 0.82f),
+            )
+        }
         if (pic.isNotBlank()) {
             PosterImage(
                 url = pic,
@@ -417,14 +452,6 @@ fun PosterCard(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
-        } else {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = title.take(1),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White.copy(alpha = 0.82f),
-                )
-            }
         }
         // 片名压在图片底部：渐变遮罩保证白字在任何海报上都可读
         Box(

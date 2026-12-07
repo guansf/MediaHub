@@ -732,6 +732,8 @@ fun VodScreen(
         category != null -> pageItems
         else -> catalog?.items.orEmpty()
     }
+    // 每行 3 张：只在列表内容变化时重新分块，避免每次重组都切一份新的 List
+    val posterRows = remember(shown) { shown.chunked(3) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -1048,7 +1050,7 @@ fun VodScreen(
                     // 影视仓式海报网格：一行 3 张竖版海报，点封面进详情。
                     // 用 chunked(3) + Row 而不是 LazyVerticalGrid：外层已经是 LazyColumn，
                     // 嵌套网格会有滚动冲突；分块后仍是同一个列表，分页/收藏视图共用一套状态。
-                    items(shown.chunked(3)) { row ->
+                    items(posterRows, key = { row -> row.first().id }) { row ->
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),

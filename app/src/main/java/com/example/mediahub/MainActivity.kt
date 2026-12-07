@@ -35,8 +35,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -55,8 +57,8 @@ import com.example.mediahub.ui.theme.AppBottomBar
 import com.example.mediahub.ui.theme.AppTab
 import com.example.mediahub.ui.theme.ChannelTabs
 import com.example.mediahub.ui.theme.MediaHubTheme
-import com.example.mediahub.ui.theme.SearchBar
 import com.example.mediahub.ui.theme.MediaCard
+import com.example.mediahub.ui.theme.SearchInputBar
 import com.example.mediahub.ui.theme.SectionHeader
 import com.example.mediahub.ui.theme.StatusLine
 import com.example.mediahub.ui.theme.StatusTone
@@ -85,10 +87,23 @@ class MainActivity : ComponentActivity() {
     private val resumeRecord = mutableStateOf<WatchRecord?>(null)
 
     /**
+     * 当前频道表。
+     *
+     * 以前是 onCreate 里解析完当参数交给 Compose、设置页换源后靠 recreate() 整页重建，
+     * 用户看到的是「切个源，整屏闪一下重画」。改成 Activity 持有状态原地替换：
+     * 频道列表、滚动位置、选中态都留着，只有数据换了。
+     */
+    private var channelsState by mutableStateOf<List<Channel>>(emptyList())
+
+    /** 当前选中频道的 id / 名称：换订阅源后据此把选中态和「上次观看」对回来。 */
+    private var selectedChannelId = ""
+    private var selectedChannelName = ""
+
+    /**
      * 建频道表时用的直播源地址。
      *
-     * 频道列表在 onCreate 里解析好交给 Compose，运行期不会自己重读 ——
-     * 设置页换了订阅源回首页，得靠比对这里的值来触发重建。
+     * 频道表只在 onCreate 和 onResume 里解析，不监听 store —— 设置页换了订阅源
+     * 回到本页时，靠比对这里的值决定要不要原地换表。
      */
     private var liveUrlAtCreate = ""
 
@@ -109,12 +124,8 @@ class MainActivity : ComponentActivity() {
         // 否则退回内置演示源。原文为空（首次设置还没拉成功）也退回演示源。
         val liveStore = LiveSourceStore.get(this)
         liveUrlAtCreate = liveStore.url()
-        val customRaw = if (liveStore.hasCustom()) liveStore.raw() else ""
-        val channels = if (customRaw.isNotBlank()) {
-            PlaylistParser.parse(customRaw).ifEmpty { PlaylistParser.parse(MockData.mockPlaylist()) }
-        } else {
-            PlaylistParser.parse(MockData.mockPlaylist())
-        }
+        val channels = parseChannels()
+        channelsState = channels
         channelCount = channels.size
         Log.i(
             TAG,
@@ -137,7 +148,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MediaHubTheme {
                 MainScreen(
-                    initialChannels = channels,
+                    channels = channelsState,
                     initialSelectedId = restored?.id,
                     resume = resumeRecord.value,
                     remoteCommand = remoteCommand.value,
@@ -175,8 +186,28 @@ class MainActivity : ComponentActivity() {
                             putExtra("switchAt", android.os.SystemClock.elapsedRealtime())
                         })
                     },
+                    onSelected = { channel ->
+                        selectedChannelId = channel.id
+                        selectedChannelName = channel.name
+                    },
                 )
             }
+        }
+    }
+
+    /**
+     * 解析当前订阅源成频道表。
+     *
+     * 自定义源优先、原文为空退回演示源；解析出空表也退回演示源，
+     * 否则换到一个坏源会得到一片空白、看起来像 App 坏了。
+     */
+    private fun parseChannels(): List<Channel> {
+        val store = LiveSourceStore.get(this)
+        val raw = if (store.hasCustom()) store.raw() else ""
+        return if (raw.isNotBlank()) {
+            PlaylistParser.parse(raw).ifEmpty { PlaylistParser.parse(MockData.mockPlaylist()) }
+        } else {
+            PlaylistParser.parse(MockData.mockPlaylist())
         }
     }
 
@@ -215,14 +246,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 设置页可能刚换过直播订阅源。频道表是 onCreate 里解析好交给 Compose 的，
-        // 不重建的话回首页看到的还是旧频道，用户会以为设置没生效。
+        // 设置页可能刚换过直播订阅源。以前这里 recreate() 整页重建 —— 用户看到的是
+        // 「换个源，整屏闪一下」。现在只把频道表换掉，选中态按 id/频道名找回，
+        // 找回不到才退回第一个，滚动位置和其余状态都不动。
         val liveNow = LiveSourceStore.get(this).url()
         if (liveNow != liveUrlAtCreate) {
-            Log.i(TAG, "[CHECK] live source changed in settings, rebuild channels: $liveUrlAtCreate -> $liveNow")
+            val previous = channelsState.firstOrNull { it.id == selectedChannelId }
+                ?: channelsState.firstOrNull { it.name == selectedChannelName }
             liveUrlAtCreate = liveNow
-            recreate()
-            return
+            val fresh = parseChannels()
+            channelsState = fresh
+            channelCount = fresh.size
+            val keep = fresh.firstOrNull { previous != null && it.id == previous.id }
+                ?: fresh.firstOrNull { previous != null && it.name == previous.name }
+                ?: fresh.firstOrNull()
+            selectedChannelId = keep?.id.orEmpty()
+            selectedChannelName = keep?.name.orEmpty()
+            Log.i(
+                TAG,
+                "[CHECK] live source changed in place: $liveNow channels=${fresh.size} keep=${keep?.name ?: "无"}",
+            )
         }
         // 从播放页返回时刷新「上次观看」：刚看过的频道要立刻顶上去。
         // 只取直播记录 —— 这里曾经取的是「任意类型的最新一条」，结果在电视页上
@@ -243,22 +286,32 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
-    initialChannels: List<Channel>,
+    channels: List<Channel>,
     initialSelectedId: String? = null,
     resume: WatchRecord?,
     remoteCommand: RemoteCommand?,
     onRemoteConsumed: () -> Unit,
     onChannelCount: (Int) -> Unit,
+    onSelected: (Channel) -> Unit = {},
     onOpenHome: () -> Unit,
     onOpenVod: () -> Unit,
     onOpenSettings: () -> Unit,
     onResumePlay: (WatchRecord) -> Unit,
     onPlay: (Channel) -> Unit,
 ) {
-    val channels = remember { mutableStateOf(initialChannels) }
+    // 分组与关键词都只影响「显示哪些」，原表始终是 Activity 来的完整频道表：
+    // 之前过滤后又把结果写回同一个 state，从「央视」切「卫视」就等于在 29 条里再筛一次。
+    var groupIndex by remember { mutableStateOf(0) }
+    var keyword by remember { mutableStateOf("") }
+    val groups = listOf("全部", "央视", "卫视", "地方", "影视")
+    val filtered = remember(channels, groupIndex, keyword) {
+        val group = groups.getOrElse(groupIndex) { "全部" }
+        channels.filter { it.inGroup(group) && it.matches(keyword) }
+    }
+
     val selected = remember {
         mutableStateOf(
-            initialChannels.firstOrNull { it.id == initialSelectedId } ?: initialChannels.firstOrNull()
+            channels.firstOrNull { it.id == initialSelectedId } ?: channels.firstOrNull()
         )
     }
 
@@ -267,13 +320,24 @@ fun MainScreen(
     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val digitHint = remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) { onChannelCount(channels.value.size) }
+    // 数字键缓冲按「当前显示的条数」判断越界：过滤后按下标跳才落到用户看到的那一条。
+    LaunchedEffect(filtered) { onChannelCount(filtered.size) }
+
+    // 换源/换分组/搜索后，选中项可能已经不在新列表里 —— 高亮悬空比不选中更让人困惑。
+    LaunchedEffect(filtered) {
+        if (filtered.none { it.id == selected.value?.id }) {
+            selected.value = filtered.firstOrNull()
+        }
+    }
+
+    // 选中项回报给 Activity：换订阅源时靠它按 id/名称把选中态找回来。
+    LaunchedEffect(selected.value?.id) { selected.value?.let(onSelected) }
 
     // 消费 Activity 采集的遥控器命令。方向键不走这里，由 focusable 项自行移动焦点。
     LaunchedEffect(remoteCommand) {
         when (val cmd = remoteCommand) {
             is RemoteCommand.JumpTo -> {
-                val target = channels.value.getOrNull(cmd.index)
+                val target = filtered.getOrNull(cmd.index)
                 if (target != null) {
                     selected.value = target
                     listState.animateScrollToItem(cmd.index)
@@ -345,34 +409,18 @@ fun MainScreen(
                 .fillMaxSize()
         ) {
             // 影视仓式顶部搜索条 + 频道分组 Tab
-            SearchBar(
-                hint = "搜索频道 / 节目",
-                onClick = { Log.i(MainActivity.TAG, "[CHECK] live search tapped") },
+            // 原来是静态 SearchBar，点了只打一行日志。直播没有 EPG 可搜，
+            // 但频道名/分组本地就有，做成实时过滤比留个假入口有用。
+            SearchInputBar(
+                value = keyword,
+                onValueChange = { keyword = it },
+                hint = "搜索频道 / 分组",
                 modifier = Modifier.padding(bottom = 8.dp),
             )
             ChannelTabs(
-                items = listOf("全部", "央视", "卫视", "地方", "影视"),
-                selectedIndex = 0,
-                onSelect = { idx ->
-                    val filter = listOf("全部", "央视", "卫视", "地方", "影视")[idx]
-                    Log.i(MainActivity.TAG, "[CHECK] live group filter: $filter")
-                    // 频道列表按分组过滤
-                    val filtered = if (filter == "全部") {
-                        initialChannels
-                    } else {
-                        initialChannels.filter { ch ->
-                            when (filter) {
-                                "央视" -> ch.name.contains("CCTV", ignoreCase = true)
-                                "卫视" -> ch.group.contains("卫视") || ch.name.contains("卫视")
-                                "地方" -> ch.group.contains("地方") || ch.group.contains("本地")
-                                "影视" -> ch.group.contains("影视") || ch.name.contains("电影")
-                                else -> true
-                            }
-                        }
-                    }
-                    channels.value = filtered
-                    filtered.firstOrNull()?.let { selected.value = it }
-                },
+                items = groups,
+                selectedIndex = groupIndex,
+                onSelect = { idx -> groupIndex = idx },
                 modifier = Modifier.padding(bottom = 8.dp),
             )
 
@@ -424,7 +472,7 @@ fun MainScreen(
 
             SectionHeader(
                 title = "频道列表",
-                trailing = "${channels.value.size} 个",
+                trailing = "${filtered.size} 个",
                 modifier = Modifier.padding(bottom = 6.dp),
             )
 
@@ -435,8 +483,16 @@ fun MainScreen(
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
+            if (filtered.isEmpty()) {
+                StatusLine(
+                    if (keyword.isBlank()) "这个分组下没有频道" else "没有匹配「$keyword」的频道",
+                    tone = StatusTone.Accent,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
             LazyColumn(Modifier.weight(1f), state = listState) {
-                items(channels.value) { channel ->
+                // 带 key：过滤/换源后按 id 复用行，选中高亮和焦点不会串到隔壁频道上
+                items(filtered, key = { it.id }) { channel ->
                     val requester = focusRequesters.getOrPut(channel.id) { FocusRequester() }
                     val isSelected = channel == selected.value
                     Card(
@@ -517,6 +573,21 @@ private fun kindLabel(kind: WatchKind): String = when (kind) {
     WatchKind.VOD -> "点播"
     WatchKind.CATCHUP -> "回看"
 }
+
+/** 分组匹配。源站的分组名五花八门（「央视频道」「央视」「CCTV」都有），名称也要兜一层。 */
+private fun Channel.inGroup(groupName: String): Boolean = when (groupName) {
+    "央视" -> name.contains("CCTV", ignoreCase = true) || group.contains("央视")
+    "卫视" -> group.contains("卫视") || name.contains("卫视")
+    "地方" -> group.contains("地方") || group.contains("本地")
+    "影视" -> group.contains("影视") || group.contains("电影") || name.contains("电影")
+    else -> true
+}
+
+/** 频道名或分组名任一命中即算匹配，用户不需要先判断该按哪个字段搜。 */
+private fun Channel.matches(keyword: String): Boolean =
+    keyword.isBlank() ||
+        name.contains(keyword, ignoreCase = true) ||
+        group.contains(keyword, ignoreCase = true)
 
 /**
  * 卡片的第二行。直播只写类型，不拼进度 —— 否则会变成「直播 · 直播」。

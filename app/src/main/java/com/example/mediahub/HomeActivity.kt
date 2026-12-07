@@ -371,6 +371,10 @@ fun HomeScreen(
     var outcome by remember { mutableStateOf<SearchOutcome?>(null) }
     var category by remember { mutableStateOf<VodCategory?>(null) }
     var pageItems by remember { mutableStateOf<List<Vod>>(emptyList()) }
+    /** 分类当前页与是否还有下一页：首页只拉第一页就没了下文，用户只能去点播页翻。 */
+    var pageNo by remember { mutableStateOf(1) }
+    var hasMore by remember { mutableStateOf(false) }
+    var paging by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -400,6 +404,8 @@ fun HomeScreen(
         else -> allItems
     }
     val featured = allItems.firstOrNull()
+    // 每行 3 张；chunked 只在列表变化时算一次，不然每次重组都重新切一份出来
+    val rows = remember(shown) { shown.chunked(3) }
 
     fun clearSearch() {
         keyword = ""
@@ -413,6 +419,8 @@ fun HomeScreen(
                 outcome = null
                 category = null
                 pageItems = emptyList()
+                pageNo = 1
+                hasMore = false
                 status = "已回到推荐片单"
             }
             return
@@ -424,10 +432,36 @@ fun HomeScreen(
             try {
                 val result = onCategoryPage(cat, 1)
                 pageItems = result.items
+                pageNo = result.page
+                hasMore = result.hasMore
                 category = cat
                 status = "「${cat.name}」第 ${result.page} 页：${result.items.size} 条"
             } catch (e: Exception) {
                 status = "「${cat.name}」加载失败：${e.message.orEmpty().take(40)}"
+            }
+        }
+    }
+
+    /** 分类翻页：接着上一页往后追加，失败时已有内容不丢。 */
+    fun loadMoreCategory() {
+        val cat = category ?: return
+        if (paging || !hasMore) return
+        paging = true
+        scope.launch {
+            try {
+                val result = onCategoryPage(cat, pageNo + 1)
+                pageItems = pageItems + result.items
+                pageNo = result.page
+                hasMore = result.hasMore
+                status = if (result.items.isEmpty()) {
+                    "「${cat.name}」没有更多了"
+                } else {
+                    "「${cat.name}」已加载 ${pageItems.size} 条"
+                }
+            } catch (e: Exception) {
+                status = "第 ${pageNo + 1} 页加载失败：${e.message.orEmpty().take(40)}"
+            } finally {
+                paging = false
             }
         }
     }
@@ -615,7 +649,7 @@ fun HomeScreen(
                 }
             }
 
-            items(shown.chunked(3)) { row ->
+            items(rows, key = { row -> row.first().id }) { row ->
                 Row(
                     Modifier
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -634,6 +668,28 @@ fun HomeScreen(
                     }
                     // 最后一行不足 3 张时用空位补齐，否则 weight(1f) 会把剩下的海报撑满整行
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+
+            // 分类分页：首页以前只拉第一页就没了，用户想在首页多看几页只能跳到点播页
+            if (category != null && (hasMore || paging)) {
+                item {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (paging) {
+                            Text(
+                                "正在加载第 ${pageNo + 1} 页…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            TextButton(onClick = { loadMoreCategory() }) { Text("加载更多") }
+                        }
+                    }
                 }
             }
 
@@ -661,6 +717,8 @@ private fun HomeBanner(
                 url = vod.pic,
                 contentDescription = vod.name,
                 modifier = Modifier.fillMaxSize(),
+                // 整宽 Banner 最多 1080px 宽，按卡片尺寸降采样会发虚
+                maxWidthPx = 1080,
             )
         }
         Box(
