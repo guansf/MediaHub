@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  四个 Tab 页共用的「无转场」动画：时长 0、透明度不变。
+
+  为什么不用 @null：AppTransition 解析到资源 id 为 0 时会退回系统默认动画，
+  等于没关掉。必须给一个真实但什么都不做的动画资源，才能真正压掉滑入。
+-->
+<alpha xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="0"
+    android:fromAlpha="1.0"
+    android:toAlpha="1.0" />

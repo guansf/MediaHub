@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenSettings = {
                         Log.i(TAG, "[CHECK] open settings screen")
-                        startActivity(SettingsActivity.intent(this@MainActivity))
+                        openTab(SettingsActivity::class.java)
                     },
                     onPlay = { channel ->
                         Log.i(TAG, "[CHECK] play channel=${channel.name} url=${channel.primaryUrl}")

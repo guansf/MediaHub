@@ -25,22 +25,28 @@
             android:exported="false"
             android:screenOrientation="landscape" />
 
+        <!-- 四个 Tab 页共用 Theme.MediaHub.Tab：窗口动画样式里把 activity open 动画压成 0，
+             Tab 之间切换不再滑入，跟谁发起跳转、新建窗口还是复用实例都无关。 -->
         <activity
             android:name=".VodActivity"
+            android:theme="@style/Theme.MediaHub.Tab"
             android:exported="false" />
 
         <activity
             android:name=".SettingsActivity"
+            android:theme="@style/Theme.MediaHub.Tab"
             android:exported="false" />
 
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.MediaHub.Tab"
             android:exported="true"
             android:label="MediaHub" />
 
         <!-- 影视仓式首页作为启动页；直播仍在 MainActivity，两者不再互相冒充。 -->
         <activity
             android:name=".HomeActivity"
+            android:theme="@style/Theme.MediaHub.Tab"
             android:exported="true"
             android:label="MediaHub">
             <intent-filter>

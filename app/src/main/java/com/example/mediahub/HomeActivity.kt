@@ -122,7 +122,7 @@ class HomeActivity : ComponentActivity() {
                     onResumePlay = { record -> resumePlay(record) },
                     onOpenVod = { openVod() },
                     onOpenLive = { openLive() },
-                    onOpenSettings = { startActivity(SettingsActivity.intent(this@HomeActivity)) },
+                    onOpenSettings = { openTab(SettingsActivity::class.java) },
                 )
             }
         }

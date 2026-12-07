@@ -193,7 +193,7 @@ class VodActivity : ComponentActivity() {
                     reloadToken = reloadToken,
                     onOpenSettings = {
                         Log.i(TAG, "[CHECK] vod open settings from source row")
-                        startActivity(SettingsActivity.intent(this))
+                        openTab(SettingsActivity::class.java)
                     },
                     onOpenHome = { openTab(HomeActivity::class.java) },
                     onOpenLive = { openTab(MainActivity::class.java) },

@@ -1,6 +1,5 @@
 package com.example.mediahub
 
-import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -177,11 +176,9 @@ class SettingsActivity : ComponentActivity() {
 
     companion object {
         const val TAG = "MediaHub"
-
-        fun intent(context: android.content.Context): Intent =
-            // 同一处 Tab 跳转语义：复用已有设置页，不重建（否则每点一次都从头加载配置）
-            Intent(context, SettingsActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        // 进设置页原来这里有个 intent() 辅助方法，内部是自己拼 REORDER_TO_FRONT。
+        // 三个调用方都改走 TabNav.openTab() 后它没了调用方——留着就是下次再有人
+        // 用它进来、又绕过转场取消、切换重新变成「滑入」的入口，所以删掉。
     }
 }
 

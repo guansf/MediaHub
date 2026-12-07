@@ -10,4 +10,25 @@
         <item name="android:navigationBarColor">@color/mediahub_window_background</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+
+    <!--
+      四个底部 Tab 页（首页 / 电视TV / 点播 / 设置）专用。
+
+      Tab 之间切的是同一层内容，系统默认的横向滑入会让人以为 App 重开了。
+      之前只在 openTab 里调 overridePendingTransition(0, 0)，问题是它只对
+      「新建窗口」那一次生效：REORDER_TO_FRONT 把已有实例提到栈顶时系统不认这个覆盖，
+      于是从设置页切回首页照样滑入——那正是「切过设置之后又变回老样子」的原因。
+
+      改成从窗口动画样式这一侧压掉：动画由目标 Activity 自己的主题解析，
+      跟谁发起跳转、是新建还是复用实例都无关。只覆盖 open 的两个方向，
+      close 保持系统默认——进播放页、从播放页返回的动画不受影响。
+    -->
+    <style name="Animation.MediaHub.Tab" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/tab_window_none</item>
+        <item name="android:activityOpenExitAnimation">@anim/tab_window_none</item>
+    </style>
+
+    <style name="Theme.MediaHub.Tab" parent="Theme.MediaHub">
+        <item name="android:windowAnimationStyle">@style/Animation.MediaHub.Tab</item>
+    </style>
 </resources>
