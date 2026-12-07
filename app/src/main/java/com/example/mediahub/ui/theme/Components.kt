@@ -278,11 +278,11 @@ fun AppBottomBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .padding(horizontal = 12.dp, vertical = 5.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(MediaHubColors.Surface)
-                .border(1.dp, MediaHubColors.Outline, RoundedCornerShape(20.dp))
-                .padding(vertical = 10.dp, horizontal = 4.dp),
+                .border(1.dp, MediaHubColors.Outline, RoundedCornerShape(16.dp))
+                .padding(vertical = 6.dp, horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -291,17 +291,16 @@ fun AppBottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelect(tab) }
-                        .padding(vertical = 2.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(tab) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     // 选中项图标进橙红实心圆角块；未选中透明底、图标走灰
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(
                                 if (active) MediaHubColors.Accent else Color.Transparent,
                             ),
@@ -310,7 +309,7 @@ fun AppBottomBar(
                         Icon(
                             painter = painterResource(tab.iconRes),
                             contentDescription = null,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(18.dp),
                             tint = if (active) {
                                 MediaHubColors.OnAccent
                             } else {
@@ -318,10 +317,10 @@ fun AppBottomBar(
                             },
                         )
                     }
-                    Spacer(Modifier.height(5.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                         color = if (active) MediaHubColors.Accent else MediaHubColors.TextSecondary,
                     )
