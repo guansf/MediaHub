@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -225,10 +226,21 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        "MediaHub · 设置",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    // 源名标签只在设置页显示：首页/电视TV/点播三页顶栏不再重复挂它，
+                    // 那三页要的是「自己是什么页面」，而「当前用的是哪份配置」是设置页的信息。
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(
+                            "MediaHub · 设置",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        com.example.mediahub.ui.theme.Tag(
+                            sourceTitle.ifBlank {
+                                if (configUrl.isBlank()) "内置演示片单" else "未命名配置"
+                            },
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 },
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,

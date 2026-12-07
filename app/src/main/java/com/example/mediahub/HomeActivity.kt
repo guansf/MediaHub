@@ -83,7 +83,6 @@ class HomeActivity : ComponentActivity() {
     private val catalogCache by lazy { CatalogCache(VodCatalogCache(this)) }
     private val favStore by lazy { FavoriteStore.get(this) }
 
-    private var labelState by mutableStateOf("")
     private var categoriesState by mutableStateOf<List<VodCategory>>(emptyList())
     private var reloadToken by mutableStateOf(0)
     private var resumeRecords by mutableStateOf<List<WatchRecord>>(emptyList())
@@ -109,7 +108,6 @@ class HomeActivity : ComponentActivity() {
         setContent {
             MediaHubTheme {
                 HomeScreen(
-                    sourceLabel = labelState,
                     resumeRecords = resumeRecords,
                     catalog = catalogState,
                     onCatalogLoaded = { catalogState = it },
@@ -145,7 +143,6 @@ class HomeActivity : ComponentActivity() {
         val configured = VodSourceStore.get(this).url()
         if (configured != sourceUrlAtCreate) {
             sourceUrlAtCreate = configured
-            labelState = sourceLabel()
             reloadToken += 1
             Log.i(TAG, "[CHECK] home source changed outside, reload url=$configured")
         }
@@ -167,7 +164,9 @@ class HomeActivity : ComponentActivity() {
         if (catalogState == null) {
             catalogCache.peekLatest()?.let { catalogState = it }
         }
-        if (AppState.awaitRestore()) labelState = sourceLabel()
+        // 杀进程重进时启动恢复还在联网：不等它就会用演示源拉一遍片单，
+        // 而且这一份「成功」的演示片单会把 catalogLoadedAt 顶掉，十分钟内不再重试。
+        AppState.awaitRestore()
         val siteId = catalogSiteId()
         val load = withContext(Dispatchers.IO) {
             try {
@@ -192,7 +191,6 @@ class HomeActivity : ComponentActivity() {
                 emptyList()
             }
         }
-        labelState = sourceLabel()
         // 片单就绪说明源站已经恢复，这时再给老记录补海报，避免冷启动打到演示源。
         fillResumePosters()
         return load
@@ -252,12 +250,6 @@ class HomeActivity : ComponentActivity() {
     private fun catalogSiteId(): String {
         val site = AppState.source.site?.api?.takeIf { it.isNotBlank() } ?: AppState.source.spider.name
         return "${AppState.mode}:$site"
-    }
-
-    private fun sourceLabel(): String = when {
-        AppState.mode == AppState.SourceMode.DYNAMIC -> AppState.source.spider.name.removeSuffix(" 动态源")
-        AppState.isReal -> AppState.sourceTitle.ifBlank { "真实源" }
-        else -> "演示源"
     }
 
     private fun openDetail(vod: Vod) {
@@ -351,7 +343,6 @@ class HomeActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    sourceLabel: String,
     resumeRecords: List<WatchRecord>,
     /** 由 Activity 持有：冷启动时先注入上次快照，网络回来再替换。 */
     catalog: CatalogLoad?,
@@ -496,8 +487,6 @@ fun HomeScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Tag(sourceLabel, color = MaterialTheme.colorScheme.primary)
                     }
                 },
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
