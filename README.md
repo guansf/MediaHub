@@ -9,6 +9,7 @@
   <a href="https://developer.android.com/"><img src="https://img.shields.io/badge/API-26%2B-3DDC84?logo=android&logoColor=white" alt="Android"></a>
   <a href="https://developer.android.com/media/media3"><img src="https://img.shields.io/badge/Media3-1.5.1-4285F4?logo=android&logoColor=white" alt="Media3"></a>
   <img src="https://img.shields.io/badge/unit%20tests-489%20passed-brightgreen" alt="tests">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
 </p>
 
 一个用 Kotlin + Jetpack Compose 编写的 Android 聚合播放器：直播、点播、剧集续播、收藏与后台播放。
