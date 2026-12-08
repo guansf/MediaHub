@@ -9,6 +9,11 @@ gradle-app.setting
 # ===== 本机环境配置：含 SDK 绝对路径，每台电脑都不同 =====
 local.properties
 
+# ===== 内部验证产物与工作日志：不随仓库公开 =====
+# 这些文件含第三方源地址、抓包数据与调试截图，仅本地留存
+android-verify/
+.workbuddy/
+
 # ===== 过程日志与临时产物 =====
 *.log
 *.apk

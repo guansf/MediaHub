@@ -121,7 +121,7 @@ bash tools/build_demo_jar.sh
 4. **不要用 `adb reverse`**：不稳定。App 内置 `LoopbackProbeServer` 作为演练源站与反代出口，离线可复现。
 5. **日志**：`adb logcat -d -t 600 | grep '\[CHECK\]'` 抓验证证据（各验证点都打 `[CHECK]` 标签）。
 
-完整验证记录与截图见 `android-verify/MVP_verification_report.md`，进度清单见 `android-verify/verification_checklist.md`。
+完整验证记录与截图保留在本地 `android-verify/`（含第三方源地址与抓包数据，不随仓库公开）。
 
 ---
 
@@ -144,7 +144,6 @@ MediaHub/
 │   └── src/main/assets/spiders/      演示 jar / bundle（演练资产）
 ├── tools/                    演示 jar 构建脚本；pack_migration.py 是旧迁移包工具，日常开发不用
 ├── gradle/wrapper/           Wrapper（免预装 Gradle）
-├── android-verify/           真机验证脚本、截图与报告
 └── local.properties.example  本机配置模板（需复制为 local.properties）
 ```
 

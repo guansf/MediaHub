@@ -54,7 +54,6 @@
 │   ├── shim/                     gson / jsoup / okhttp3 兼容垫片
 │   └── vod/                      片单、搜索、多站爬虫
 ├── tools/                        演示 jar 构建脚本
-├── android-verify/               真机验证脚本、截图与报告
 ├── MIGRATION.md                  开发与排障指南
 └── QUICKSTART.md                 新机上手
 ```
@@ -106,7 +105,7 @@ Windows 下把 `./gradlew` 换成 `gradlew.bat`（PowerShell 用 `.\gradlew`）�
 ./gradlew :app:assembleRelease
 ```
 
-更详细的真机验证记录见 [`android-verify/verification_checklist.md`](android-verify/verification_checklist.md) 与 [`android-verify/MVP_verification_report.md`](android-verify/MVP_verification_report.md)。
+真机验证记录与截图保留在本地 `android-verify/`（含第三方源地址，不随仓库公开）。
 
 ## 已知限制
 
@@ -118,7 +117,6 @@ Windows 下把 `./gradlew` 换成 `gradlew.bat`（PowerShell 用 `.\gradlew`）�
 
 - [QUICKSTART.md](QUICKSTART.md) — 新机三步上手、安装与失败速查
 - [MIGRATION.md](MIGRATION.md) — 开发、构建与排障指南
-- [android-verify/verification_checklist.md](android-verify/verification_checklist.md) — 真机验证清单
 
 ## 免责声明
 

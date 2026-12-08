@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 /**
  * 影视仓配置地址解析。
  *
- * 样本照着真实源 `http://www.饭太硬.net/tv` 的结构造：JPEG 头 + base64 JSON，
+ * 样本照着影视仓配置的结构造：JPEG 头 + base64 JSON，
  * JSON 里带 `//` 注释行，lives 里几条直播源各有自己的 UA。
  */
 class TvBoxConfigTest {
