@@ -1,7 +1,7 @@
-# 新电脑三步上手 · MediaHub
+# 新机器上手 · MediaHub
 
-从迁移包到可构建 APK，只需三步。前置条件先装好，遇到问题看文末「失败速查」。
-更完整的说明（真机验证、构建脚本、常见坑详解）见包内 `MIGRATION.md`。
+从克隆仓库到可构建 APK，只需三步。前置条件先装好，遇到问题看文末「失败速查」。
+更完整的说明（真机验证、构建脚本、常见坑详解）见仓库内 `MIGRATION.md`。
 
 ---
 
@@ -11,18 +11,23 @@
 |---|---|---|
 | JDK | **17** | 不要用系统里可能存在的 JDK 8，构建会失败 |
 | Android SDK | `platforms;android-35` + `build-tools;35.0.0` | 用 Android Studio 的 SDK Manager 安装 |
-| Gradle | **不用装** | 包内已带 Wrapper，自动下载 Gradle 8.11.1 |
+| Gradle | **不用装** | 仓库已带 Wrapper，自动下载 Gradle 8.11.1 |
 
 > 装 SDK 时顺手装 `platform-tools`（adb），真机验证要用。
 
 ---
 
-## 第 1 步 · 解压
+## 第 1 步 · 克隆仓库
 
-把 `MediaHub-migration-2026-12-01.zip` 解压到**纯英文、无空格**的路径：
+```bash
+git clone <仓库地址>.git
+cd MediaHub-migration
+```
 
-- Windows：`D:\work\MediaHub`
-- macOS / Linux：`~/work/MediaHub`
+放到**纯英文、无空格**的路径下：
+
+- Windows：`D:\work\MediaHub-migration`
+- macOS / Linux：`~/work/MediaHub-migration`
 
 > 路径含中文或空格，在 Gradle + d8 + adb 组合下偶发编码错误，务必避开。
 
@@ -33,7 +38,6 @@
 进入项目根目录，复制模板并改一行：
 
 ```bash
-cd D:/work/MediaHub
 cp local.properties.example local.properties
 ```
 
@@ -47,14 +51,14 @@ sdk.dir=D:/AndroidDev/sdk
 # sdk.dir=/Users/you/Library/Android/sdk
 ```
 
-> `local.properties` 含本机绝对路径，故意不入库、不迁移，每台电脑各写一份。
+> `local.properties` 含本机绝对路径，故意不入库，每台电脑各写一份。
 
 ---
 
 ## 第 3 步 · 构建验证
 
 ```bash
-# 3a. 纯 JVM 单测：应 228 项全绿，不需要模拟器或真机
+# 3a. 纯 JVM 单测：应 489 项全绿，不需要模拟器或真机
 ./gradlew :core:test
 
 # 3b. 打 debug APK
@@ -69,7 +73,7 @@ sdk.dir=D:/AndroidDev/sdk
 
 首次运行会联网下载 Gradle 8.11.1（已配腾讯云镜像）和 Maven 依赖，耗时几分钟；之后离线可用。
 
-看到 `BUILD SUCCESSFUL` 且单测 **228 项全绿**，迁移就完成了。
+看到 `BUILD SUCCESSFUL` 且单测 **489 项全绿**，构建验证通过。
 
 ---
 
@@ -96,5 +100,5 @@ adb shell am start -a android.intent.action.VIEW \
 | `Unsupported class file major version` / d8 失败 | `JAVA_HOME` 指向 JDK 8 | 改成 JDK 17 |
 | `./gradlew` 报找不到 | Windows shell 差异 | CMD 用 `gradlew.bat`，PowerShell 用 `.\gradlew` |
 | 下载依赖极慢 | 网络问题 | 确认能访问 `maven.aliyun.com`；Gradle 分发走腾讯云镜像 |
-| 点演练按钮无数据 | 演示 jar 缺失/损坏 | 检查 `app/src/main/assets/spiders/`，必要时按 `MIGRATION.md` 2.4 重建 |
+| 点演练按钮无数据 | 演示 jar 缺失/损坏 | 检查 `app/src/main/assets/spiders/`，必要时按 `MIGRATION.md` 2.3 重建 |
 | 装包后验的是旧功能 | MIUI 覆盖安装路径变化 | 每次都 `adb shell pm path` 重查并比对 md5 |

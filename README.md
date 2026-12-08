@@ -55,7 +55,7 @@
 │   └── vod/                      片单、搜索、多站爬虫
 ├── tools/                        演示 jar 构建脚本
 ├── android-verify/               真机验证脚本、截图与报告
-├── MIGRATION.md                  迁移与排错指南
+├── MIGRATION.md                  开发与排障指南
 └── QUICKSTART.md                 新机上手
 ```
 
@@ -117,7 +117,7 @@ Windows 下把 `./gradlew` 换成 `gradlew.bat`（PowerShell 用 `.\gradlew`）�
 ## 文档
 
 - [QUICKSTART.md](QUICKSTART.md) — 新机三步上手、安装与失败速查
-- [MIGRATION.md](MIGRATION.md) — 项目结构、构建基线与常见坑
+- [MIGRATION.md](MIGRATION.md) — 开发、构建与排障指南
 - [android-verify/verification_checklist.md](android-verify/verification_checklist.md) — 真机验证清单
 
 ## 免责声明
