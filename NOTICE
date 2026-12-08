@@ -1,0 +1,18 @@
+MediaHub
+Copyright 2026 MediaHub Dev
+
+This product includes software developed by the MediaHub project.
+
+Third-party components (each remains under its own license):
+
+  AndroidX (activity, lifecycle, Compose), Kotlin stdlib and coroutines,
+  Media3 ExoPlayer / HLS / UI / Session ................ Apache License 2.0
+  Chaquopy 17 (Python runtime for Android) ............. MIT License
+  Python Standard Library .............................. Python Software Foundation License
+
+The demo spider scripts and JAR files under app/src/main/assets/spiders/
+are authored by this project for parser-chain verification. They do not
+contain third-party site credentials or private keys.
+
+This project is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.

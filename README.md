@@ -54,6 +54,8 @@
 │   ├── shim/                     gson / jsoup / okhttp3 兼容垫片
 │   └── vod/                      片单、搜索、多站爬虫
 ├── tools/                        演示 jar 构建脚本
+├── LICENSE                       Apache-2.0 许可全文
+├── NOTICE                        第三方组件归属声明
 ├── MIGRATION.md                  开发与排障指南
 └── QUICKSTART.md                 新机上手
 ```
@@ -124,4 +126,6 @@ Windows 下把 `./gradlew` 换成 `gradlew.bat`（PowerShell 用 `.\gradlew`）�
 
 ## 许可证
 
-当前仓库未附带 LICENSE 文件，默认不授予使用许可。若需公开开源，请先添加合适的 LICENSE。
+本项目采用 [Apache License 2.0](LICENSE)。第三方组件的归属声明见 [NOTICE](NOTICE)。
+
+你可以自由使用、修改、分发，包括用于商业用途和闭源衍生作品；需要保留版权声明、许可文本与 NOTICE，并在改动过的文件上标注变更。Apache-2.0 同时包含明确的专利授权条款。
