@@ -28,6 +28,19 @@ public class ResponseBody implements Closeable {
         return body.getBytes(StandardCharsets.UTF_8);
     }
 
+    /** 爬虫常用 `body().source().readUtf8()` 读正文，返回带内容的 Buffer。 */
+    public okio.BufferedSource source() {
+        return new okio.Buffer(body);
+    }
+
+    public java.io.InputStream byteStream() {
+        return new java.io.ByteArrayInputStream(bytes());
+    }
+
+    public java.io.Reader charStream() {
+        return new java.io.StringReader(body);
+    }
+
     public MediaType contentType() {
         return type;
     }

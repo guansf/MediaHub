@@ -3,8 +3,11 @@ package okhttp3;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class Headers implements Iterable<Map.Entry<String, String>> {
     private final Map<String, String> values;
@@ -34,6 +37,55 @@ public class Headers implements Iterable<Map.Entry<String, String>> {
 
     public int size() {
         return values.size();
+    }
+
+    /**
+     * okhttp3 真实 API：按名字分组，名字统一转小写。
+     *
+     * <p>catvod 系爬虫大量用它把响应头转成 {@code Map<String, List<String>>}，
+     * 例如读 'content-type' / 'location'。缺这个方法时爬虫在 homeContent 里
+     * 直接抛 NoSuchMethodError，表现是「配置加载成功、片单却是 0 条」——
+     * 真机实测王二小的 csp_AiNewGuanYingGuard 就卡在这里。
+     */
+    public Map<String, List<String>> toMultimap() {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : values.entrySet()) {
+            String name = e.getKey().toLowerCase(Locale.US);
+            List<String> list = out.get(name);
+            if (list == null) {
+                list = new ArrayList<>();
+                out.put(name, list);
+            }
+            list.add(e.getValue());
+        }
+        return out;
+    }
+
+    /** 真实 okhttp3 里 toMultimap 依赖这两个按下标取值的方法，爬虫偶尔也直接用。 */
+    public String name(int index) {
+        if (index < 0 || index >= values.size()) {
+            throw new IndexOutOfBoundsException("index=" + index);
+        }
+        int i = 0;
+        for (String key : values.keySet()) {
+            if (i++ == index) return key;
+        }
+        return null;
+    }
+
+    public String value(int index) {
+        if (index < 0 || index >= values.size()) {
+            throw new IndexOutOfBoundsException("index=" + index);
+        }
+        int i = 0;
+        for (String v : values.values()) {
+            if (i++ == index) return v;
+        }
+        return null;
+    }
+
+    public Set<String> names() {
+        return new LinkedHashSet<>(values.keySet());
     }
 
     public Map<String, String> toMap() {

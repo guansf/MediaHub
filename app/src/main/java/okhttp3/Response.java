@@ -41,6 +41,12 @@ public class Response implements Closeable {
         public Builder code(int value) { this.code = value; return this; }
         public Builder message(String value) { this.message = value; return this; }
         public Builder header(String name, String value) { headers.put(name, value); return this; }
+        public Builder addHeader(String name, String value) { headers.put(name, value); return this; }
+        public Builder removeHeader(String name) { headers.remove(name); return this; }
+        public Builder headers(Headers value) {
+            if (value != null) for (java.util.Map.Entry<String, String> e : value) headers.put(e.getKey(), e.getValue());
+            return this;
+        }
         public Builder body(ResponseBody value) { this.body = value; return this; }
 
         public Response build() {

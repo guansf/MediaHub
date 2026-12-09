@@ -48,6 +48,11 @@ public class OkHttpClient {
 
     public int connectTimeoutMillis() { return connectTimeoutMs; }
     public int readTimeoutMillis() { return readTimeoutMs; }
+    public int writeTimeoutMillis() { return readTimeoutMs; }
+    public Cache cache() { return null; }
+    public CookieJar cookieJar() { return CookieJar.NO_COOKIES; }
+    public java.util.List<Interceptor> interceptors() { return java.util.Collections.emptyList(); }
+    public java.util.List<Interceptor> networkInterceptors() { return java.util.Collections.emptyList(); }
 
     public static class Builder {
         private int connectTimeoutMs;
@@ -96,6 +101,15 @@ public class OkHttpClient {
         public Builder pingInterval(long interval, TimeUnit unit) { return this; }
         public Builder connectionSpecs(java.util.List<?> specs) { return this; }
         public Builder protocols(java.util.List<?> protocols) { return this; }
+        public Builder eventListener(EventListener listener) { return this; }
+        public Builder eventListenerFactory(EventListener.Factory factory) { return this; }
+        public Builder cookieJar(CookieJar jar) { return this; }
+        public Builder cache(Cache cache) { return this; }
+        public Builder authenticator(Authenticator authenticator) { return this; }
+        public Builder proxyAuthenticator(Authenticator authenticator) { return this; }
+        public Builder certificatePinner(Object pinner) { return this; }
+        public Builder socketFactory(javax.net.SocketFactory factory) { return this; }
+        public Builder sslSocketFactory(javax.net.ssl.SSLSocketFactory factory, javax.net.ssl.X509TrustManager trustManager, java.util.List<?> cipherSuites) { return this; }
 
         public OkHttpClient build() {
             return new OkHttpClient(connectTimeoutMs, readTimeoutMs);

@@ -11,6 +11,12 @@ public class RequestBody {
         this.type = type;
     }
 
+    /** 供 FormBody / MultipartBody 等子类继承；正文由子类自己的 toString 负责。 */
+    protected RequestBody() {
+        this.body = "";
+        this.type = null;
+    }
+
     public static RequestBody create(MediaType type, String content) {
         return new RequestBody(content, type);
     }
