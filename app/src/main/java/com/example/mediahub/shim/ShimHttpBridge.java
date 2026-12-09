@@ -26,7 +26,11 @@ public final class ShimHttpBridge {
         if (bridge == null) {
             throw new IllegalStateException("第三方垫片网络桥未安装：宿主尚未初始化");
         }
-        return bridge.request(method, url, headers, body, contentType, timeoutMs);
+        ShimResult result = bridge.request(method, url, headers, body, contentType, timeoutMs);
+        // 记下 PoW 验证页：爬虫会把它解析成「有分类、list 空」的假片单，
+        // 只有在这里还能看到原始 HTML。CatalogCache 读空片单时消费这个标记。
+        PowDetector.observe(url, result.body, result.code);
+        return result;
     }
 
     public static final class ShimResult {

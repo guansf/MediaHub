@@ -53,6 +53,7 @@ import com.example.mediahub.core.model.Vod
 import com.example.mediahub.core.player.PlaylistMatcher
 import com.example.mediahub.core.player.VodPlaylist
 import com.example.mediahub.core.vod.CatalogCache
+import com.example.mediahub.shim.PowDetector
 import com.example.mediahub.core.vod.CatalogLoad
 import com.example.mediahub.core.vod.CatalogOrigin
 import com.example.mediahub.core.vod.SearchOutcome
@@ -82,7 +83,9 @@ import kotlinx.coroutines.withContext
  */
 class HomeActivity : ComponentActivity() {
 
-    private val catalogCache by lazy { CatalogCache(VodCatalogCache(this)) }
+    private val catalogCache by lazy {
+        CatalogCache(VodCatalogCache(this), powProbe = { PowDetector.consumeRecent() })
+    }
     private val favStore by lazy { FavoriteStore.get(this) }
 
     private var categoriesState by mutableStateOf<List<VodCategory>>(emptyList())

@@ -130,8 +130,18 @@ interface CatalogStore {
  */
 class CatalogCache(
     private val store: CatalogStore,
+    /**
+     * 空片单时查询「这次加载是否撞上了浏览器安全验证页」。由宿主在网络出口检测，
+     * core 不依赖任何 Android/垫片类。默认 false，单测与未接入的调用方行为不变。
+     * 只读一次：调用方实现成一次性消费，避免一次命中在后续刷新里反复误报。
+     */
+    private val powProbe: () -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    companion object {
+        /** 源站要求 JS 工作量证明（浏览器验证），纯客户端过不去——明确告诉用户换源。 */
+        const val POW_MESSAGE = "源站要求浏览器安全验证，App 无法自动通过，请更换配置源"
+    }
     /**
      * 网络拿到了片单。空结果不落盘：站点偶尔抽风返回空，不该把上一份能用的快照冲掉。
      *
@@ -150,7 +160,10 @@ class CatalogCache(
             }
             return CatalogLoad(items, CatalogOrigin.NETWORK)
         }
-        return fromSnapshot(siteId, "站点暂时没有返回片单")
+        // 爬虫把 PoW 验证页硬解析成「有分类、list 空」，看起来和站点抽风一样。
+        // 这里换成能指导操作的提示，否则用户只会反复点刷新。
+        val reason = if (powProbe()) POW_MESSAGE else "站点暂时没有返回片单"
+        return fromSnapshot(siteId, reason)
     }
 
     /**

@@ -181,6 +181,30 @@ class CatalogCacheTest {
     }
 
     @Test
+    fun `空结果撞上 PoW 验证页时给出明确提示`() {
+        var probes = 0
+        val cache = CatalogCache(MemStore(), powProbe = { probes++; true }) { 1L }
+
+        val load = cache.onLoaded(site, emptyList())
+
+        assertTrue(load.failed)
+        assertEquals(CatalogCache.POW_MESSAGE, load.error)
+        assertEquals(1, probes, "每次空片单只消费一次标记，不能在后续刷新里反复误报")
+    }
+
+    @Test
+    fun `非空片单不消费 PoW 标记`() {
+        var probes = 0
+        val cache = CatalogCache(MemStore(), powProbe = { probes++; true }) { 1L }
+
+        val load = cache.onLoaded(site, listOf(vod("1", "某片")))
+
+        assertEquals(1, load.items.size)
+        assertNull(load.error)
+        assertEquals(0, probes, "成功拿到片单时不该动 PoW 标记")
+    }
+
+    @Test
     fun `写盘失败不影响本次显示`() {
         val broken = object : CatalogStore {
             override fun read(siteId: String): String? = null

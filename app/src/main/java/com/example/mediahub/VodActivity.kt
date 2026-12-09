@@ -53,6 +53,7 @@ import com.example.mediahub.core.player.PlaylistBuilder
 import com.example.mediahub.core.player.PlaylistCodec
 import com.example.mediahub.core.player.Quality
 import com.example.mediahub.core.vod.CatalogCache
+import com.example.mediahub.shim.PowDetector
 import com.example.mediahub.core.vod.CatalogLoad
 import com.example.mediahub.core.vod.CatalogOrigin
 import com.example.mediahub.core.vod.SearchOutcome
@@ -91,7 +92,9 @@ class VodActivity : ComponentActivity() {
      * 片单快照缓存。断网时能退回上一份列表，但界面会标明"几小时前"，
      * 不把旧列表伪装成刚拉的 —— 片单会随时间变旧，静默顶替比空列表更坑。
      */
-    private val catalogCache by lazy { CatalogCache(VodCatalogCache(this)) }
+    private val catalogCache by lazy {
+        CatalogCache(VodCatalogCache(this), powProbe = { PowDetector.consumeRecent() })
+    }
 
     /** 片单状态提到 Activity：冷启动先把上次快照塞进来秒显，网络回来再替换。 */
     private var catalogState by mutableStateOf<CatalogLoad?>(null)
