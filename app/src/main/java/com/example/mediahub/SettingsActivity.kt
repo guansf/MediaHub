@@ -272,7 +272,6 @@ fun SettingsScreen(
             item {
                 SectionCard(
                     title = "点播配置源",
-                    hint = "影视仓 / TVBox 的配置地址（订阅）。决定点播页的片单、详情和播放来自哪个站。",
                 ) {
                     Text(
                         "当前：${sourceTitle.ifBlank { if (configUrl.isBlank()) "内置演示片单" else "未命名配置" }}",
@@ -340,8 +339,6 @@ fun SettingsScreen(
             item {
                 SectionCard(
                     title = "直播订阅源",
-                    hint = "m3u / txt 频道列表（打开是 #EXTM3U 或「频道名,地址」）。决定首页频道表，" +
-                        "与上面的点播配置互不影响；填影视仓配置地址也能从 lives 里拆出直播。",
                 ) {
                     Text(
                         "当前：${if (liveCustom) "自定义订阅" else "内置演示频道"}",
@@ -407,17 +404,19 @@ fun SettingsScreen(
 @Composable
 private fun SectionCard(
     title: String,
-    hint: String,
+    hint: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     MediaCard {
         SectionHeader(title = title)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            hint,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (hint != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(12.dp))
         content()
     }
