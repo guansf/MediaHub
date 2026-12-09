@@ -41,6 +41,21 @@ public final class PowDetector {
         return at != 0L && System.currentTimeMillis() - at < TTL_MS;
     }
 
+    /** 清除旧标记：换源加载开始时调用，避免上一个源的命中误报成新源的问题。 */
+    public static void clear() {
+        LAST_HIT_AT.set(0L);
+    }
+
+    /**
+     * 只读不消费：设置页加载配置完成后判断这次是否撞上 PoW。
+     * 设置页不能抢片单页的标记——CatalogCache 还要靠 consumeRecent() 给出换源提示，
+     * 所以这里 peek，两边各自显示各自的提示。
+     */
+    public static boolean peekRecent() {
+        long at = LAST_HIT_AT.get();
+        return at != 0L && System.currentTimeMillis() - at < TTL_MS;
+    }
+
     /** 识别 PoW 验证页。这些字符串取自实测页面，足够独特，不会误伤正常片单 JSON。 */
     static boolean looksLikeChallenge(String body) {
         if (body == null || body.length() < 80) return false;

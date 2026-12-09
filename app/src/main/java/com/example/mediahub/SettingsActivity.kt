@@ -40,6 +40,7 @@ import com.example.mediahub.ui.theme.MediaHubColors
 import com.example.mediahub.ui.theme.MediaHubTheme
 import com.example.mediahub.ui.theme.MediaCard
 import com.example.mediahub.ui.theme.SectionHeader
+import com.example.mediahub.shim.PowDetector
 import com.example.mediahub.ui.theme.StatusLine
 import com.example.mediahub.ui.theme.StatusTone
 import kotlinx.coroutines.Dispatchers
@@ -131,16 +132,23 @@ class SettingsActivity : ComponentActivity() {
         }
         busy.value = "vod"
         vodMsg.value = "加载中…"
+        // 换源前清掉上一次的 PoW 命中，避免旧源的验证页误报成新源
+        PowDetector.clear()
         val result = withContext(Dispatchers.IO) {
             runCatching { AppState.loadRealSource(trimmed, this@SettingsActivity) }
         }
         result.onSuccess {
             VodSourceStore.get(this).save(trimmed, name)
             val label = AppState.sourceTitle.ifBlank { trimmed }
+            // CSP 爬虫 init 阶段会访问源站；若撞上 PoW 验证页，detector 已记下。
+            // 用 peek 只读不消费，把标记留给片单页自己的提示。
+            val powHint = if (!AppState.lastConfigFromCache && PowDetector.peekRecent()) {
+                "\n该源需浏览器安全验证，片单可能为空，建议更换配置源"
+            } else ""
             vodMsg.value = if (AppState.lastConfigFromCache) {
                 "已用离线缓存加载：$label（网络不可用，站点列表是上次保存的）"
             } else {
-                "已加载：$label"
+                "已加载：$label$powHint"
             }
             Log.i(TAG, "[CHECK] settings vod loaded title=${AppState.sourceTitle} url=$trimmed")
             version.value += 1
@@ -421,10 +429,11 @@ private fun MessageLine(message: String) {
     Spacer(Modifier.height(8.dp))
     StatusLine(
         message,
-        tone = when {
-            message.contains("失败") -> StatusTone.Error
-            message.startsWith("已") -> StatusTone.Success
-            else -> StatusTone.Accent
-        },
+    tone = when {
+        message.contains("失败") -> StatusTone.Error
+        message.contains("浏览器安全验证") -> StatusTone.Accent
+        message.startsWith("已") -> StatusTone.Success
+        else -> StatusTone.Accent
+    },
     )
 }
