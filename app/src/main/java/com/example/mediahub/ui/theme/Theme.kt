@@ -30,12 +30,12 @@ private val MediaHubLightScheme = lightColorScheme(
     primaryContainer = MediaHubColors.AccentContainer,
     onPrimaryContainer = MediaHubColors.Accent,
 
-    secondary = MediaHubColors.Accent,
+    secondary = MediaHubColors.Secondary,
     onSecondary = MediaHubColors.OnAccent,
-    secondaryContainer = MediaHubColors.AccentContainer,
-    onSecondaryContainer = MediaHubColors.Accent,
+    secondaryContainer = MediaHubColors.SurfaceMuted,
+    onSecondaryContainer = MediaHubColors.TextPrimary,
 
-    tertiary = MediaHubColors.Accent,
+    tertiary = MediaHubColors.Secondary,
     onTertiary = MediaHubColors.OnAccent,
 
     background = MediaHubColors.Background,

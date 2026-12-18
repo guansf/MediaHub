@@ -35,9 +35,13 @@ class DynamicSpider(
         // 很多采集站的 videolist 响应压根没有 class 字段，
         // 这时按片单里的分类去重，UI 仍有分类可切，而不是空列表
         val declared = SpiderJsonMapper.toCategories(json)
-        cachedCategories = declared.ifEmpty {
+        // 取不到分类时保留上一次的分类表：脚本偶尔返回空响应（超时/偶发失败），
+        // 此时把 cachedCategories 清空，会让分类条整条消失，
+        // 用户看到的就是「切了个分类，其它分类全不见了」。
+        val parsed = declared.ifEmpty {
             list.map { VodCategory.ofName(it.category) }.filter { it.name.isNotBlank() }.distinct()
         }
+        if (parsed.isNotEmpty()) cachedCategories = parsed
         log("dynamic home: ${list.size} items, categories=${cachedCategories.map { it.name }}")
         // 分类 id 从哪来的，决定 categoryContent(tid) 能不能查到东西：
         // 站点自报 class 时 id 是它自己的 type_id；没有 class 就只好拿片单的分类名当 id，

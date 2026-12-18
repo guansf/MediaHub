@@ -23,11 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -63,15 +63,20 @@ import com.example.mediahub.core.vod.VodPage
 import com.example.mediahub.ui.theme.AppTab
 import com.example.mediahub.ui.theme.AppBottomBar
 import com.example.mediahub.ui.theme.EmptyState
+import com.example.mediahub.ui.theme.MediaHubIcons
 import com.example.mediahub.ui.theme.PosterCard
 import com.example.mediahub.ui.theme.MediaCard
 import com.example.mediahub.ui.theme.MediaHubColors
 import com.example.mediahub.ui.theme.MediaHubTheme
+import com.example.mediahub.ui.theme.PrimaryButton
+import com.example.mediahub.ui.theme.SearchInputBar
 import com.example.mediahub.ui.theme.SectionHeader
+import com.example.mediahub.ui.theme.Space
 import com.example.mediahub.ui.theme.StatusLine
 import com.example.mediahub.ui.theme.StatusTone
 import com.example.mediahub.ui.theme.Tag
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -356,13 +361,21 @@ class VodActivity : ComponentActivity() {
      * 变成错误页，那等于把一个附加功能做成了单点故障。
      */
     private suspend fun refreshCategories() {
-        val cats = withContext(Dispatchers.IO) {
+        // null = 这次没取到（异常），此时保留上一次的分类表：
+        // 分类条和片单是两次独立请求，片单成了、分类这次失败，不该把用户
+        // 眼前已经能用的分类条整条清空 —— 之前这里直接写 emptyList()，
+        // 表现就是「切个分类回来，其他分类全不见了」。
+        val cats: List<VodCategory>? = withContext(Dispatchers.IO) {
             try {
                 spider.loadCategories()
             } catch (e: Exception) {
                 Log.e(TAG, "[CHECK] vod categories failed: ${e.javaClass.simpleName}: ${e.message}")
-                emptyList()
+                null
             }
+        }
+        if (cats == null) {
+            Log.i(TAG, "[CHECK] vod categories failed, keep previous=${categoriesState.size}")
+            return
         }
         categoriesState = cats
         if (cats.isEmpty()) {
@@ -404,9 +417,10 @@ class VodActivity : ComponentActivity() {
     }
 
     private suspend fun search(keyword: String): SearchOutcome = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
         try {
             val outcome = searchService.search(keyword)
-            Log.i(TAG, "[CHECK] vod search keyword=${outcome.keyword} state=${outcome.state} results=${outcome.results.size}")
+            Log.i(TAG, "[CHECK] vod search keyword=${outcome.keyword} state=${outcome.state} results=${outcome.results.size} cost=${System.currentTimeMillis() - started}ms")
             outcome
         } catch (e: Exception) {
             Log.e(TAG, "[CHECK] vod search failed: ${e.message}")
@@ -591,6 +605,10 @@ fun VodScreen(
     var keyword by remember { mutableStateOf("") }
     var outcome by remember { mutableStateOf<SearchOutcome?>(null) }
     var status by remember { mutableStateOf("") }
+    // 搜索进行中：输入条显示转圈，同时挡住重复提交（等不到结果连点会把源站打限流）
+    var searching by remember { mutableStateOf(false) }
+    var searchKeyword by remember { mutableStateOf("") }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
     // 收藏视图。它和搜索、分类三者互斥：同一个列表位置只能有一个数据源，
     // 否则会出现「切到收藏了但下面的列表还是片单」这种串台。
     var showFavorites by remember { mutableStateOf(false) }
@@ -610,6 +628,10 @@ fun VodScreen(
     var hasMore by remember { mutableStateOf(false) }
     var paging by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf("") }
+    /** 分类首页缓存：来回切分类不重复打源站，切回来立即出内容。 */
+    val categoryCache = remember { androidx.compose.runtime.mutableStateMapOf<String, VodPage>() }
+    /** 请求序号：切得快时旧请求后回来，不能让它覆盖新分类的结果。 */
+    var pageRequest by remember { mutableStateOf(0) }
 
     /**
      * 清掉分类分页状态。搜索是独立视图，进去时必须清 ——
@@ -644,6 +666,39 @@ fun VodScreen(
         }
     }
 
+    /** 提交搜索：由键盘「搜索」键触发，不再另占一个按钮。 */
+    fun submitVodSearch() {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) {
+            status = "请输入关键词"
+            return
+        }
+        // 同一个关键词还在搜时再按一次直接忽略：连点会叠出多个并发请求，
+        // 源站限流后全部超时，表现就是「点了搜索很久才出结果甚至没有结果」。
+        if (searching && kw == searchKeyword) return
+        // 搜索前清掉分类与收藏：三个视图共用同一个列表位置，
+        // 不清就会出现「点了搜索但列表还是收藏」—— 屏幕上毫无反应，看起来像卡住了
+        showFavorites = false
+        dismissCategory()
+        searching = true
+        searchKeyword = kw
+        status = "正在搜索「$kw」…"
+        // 换了关键词才取消上一次：旧结果晚回来时不覆盖新关键词的结果
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            val result = onSearch(kw)
+            outcome = result
+            searching = false
+            // 搜索结果必须回写到可见的状态行：标题在搜索框下方，
+            // 键盘弹起时正好被挡住，用户点完搜索什么都看不到。
+            status = when (result.state) {
+                "empty" -> "请输入关键词"
+                "error" -> "搜索失败：${shortError(null)}，可换个词或点顶栏刷新"
+                else -> "搜索「${result.keyword}」：${result.results.size} 条"
+            }
+        }
+    }
+
     /**
      * 取某一页分类内容。第 1 页替换列表，之后追加 —— 追加而不是重排，
      * 是因为用户翻到第 3 页时，前一页的内容还在他手指上方，重排等于把他弹回顶部。
@@ -651,9 +706,14 @@ fun VodScreen(
      * 必须定义在 [openCategory] 之前：Kotlin 局部函数不支持前向引用。
      */
     suspend fun loadPage(cat: VodCategory, page: Int) {
+        val token = ++pageRequest
         paging = true
         try {
             val result = onCategoryPage(cat, page)
+            // 切得快时旧请求可能后回来：序号对不上说明用户已经点了别的分类，
+            // 丢弃结果，否则会出现「点了喜剧片，出来却是动作片的内容」。
+            if (token != pageRequest) return
+            if (page <= 1) categoryCache[cat.id] = result
             pageItems = if (page <= 1) result.items else pageItems + result.items
             pageNo = result.page
             // 用 known* 而不是原始字段：站点爱把 2147483647（Int.MAX_VALUE）当「未知」塞进来，
@@ -673,11 +733,12 @@ fun VodScreen(
             }
         } catch (e: Exception) {
             // 翻页失败不能清空已有内容：用户已经看到的列表还在，只是这一页没取到
+            if (token != pageRequest) return
             pageError = shortError(e.message)
             hasMore = false
             status = "分类「${cat.name}」第 $page 页加载失败：$pageError"
         } finally {
-            paging = false
+            if (token == pageRequest) paging = false
         }
     }
 
@@ -708,6 +769,18 @@ fun VodScreen(
             return
         }
         category = cat
+        // 点回看过的分类直接出缓存，不再等一次网络往返：
+        // 之前每点一次分类都清空列表 + 等几秒，表现就是「切换很慢」。
+        val cached = categoryCache[cat.id]
+        if (cached != null) {
+            pageItems = cached.items
+            pageNo = cached.page
+            pageCount = cached.knownPageCount
+            pageTotal = cached.knownTotal
+            hasMore = cached.hasMore
+            status = "分类「${cat.name}」：${cached.items.size} 条"
+            return
+        }
         status = "正在加载分类「${cat.name}」…"
         scope.launch { loadPage(cat, 1) }
     }
@@ -715,6 +788,8 @@ fun VodScreen(
     androidx.compose.runtime.LaunchedEffect(reloadToken) {
         // reloadToken 变化 = 设置页换过配置源，片单必须按新源重拉；
         // 首次进入（0）也走这里，不要另开一个 LaunchedEffect(Unit) 重复请求一次。
+        categoryCache.clear()
+        dismissCategory()
         onCatalogLoaded(catalogLoader())
     }
 
@@ -745,22 +820,13 @@ fun VodScreen(
                 // 单行 + 省略：源名长起来（配置里写了很长的名字、或回退到内部站点名）
                 // 会把顶栏撑成两行，而顶栏每多一行，下面片单就少一行。
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .width(8.dp)
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "MediaHub",
-                            maxLines = 1,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    // 去掉标题左的橙红方块（同首页）：它每屏都在、又不传达信息
+                    Text(
+                        "MediaHub",
+                        maxLines = 1,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 },
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -772,10 +838,17 @@ fun VodScreen(
                 actions = {
                     // 刷新从「配置源」那一块搬到顶栏：那块整片是重复信息（设置页都有），
                     // 但「拉不动了重试一次」是这里才用得上的动作，顶栏右侧本来也空着。
-                    androidx.compose.material3.TextButton(onClick = { refreshCatalog() }) {
-                        Text("↻", style = MaterialTheme.typography.bodyLarge)
+                    // 顶栏动作换成图标按钮：原来的「↻」字符在不同字体里大小不一，
+                    // 「★ N」也只能用文字凑。矢量图标 + 数字才是稳的。
+                    IconButton(onClick = { refreshCatalog() }) {
+                        Icon(
+                            MediaHubIcons.Refresh,
+                            contentDescription = "刷新片单",
+                            tint = MediaHubColors.TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
-                    androidx.compose.material3.TextButton(onClick = {
+                    androidx.compose.material3.IconButton(onClick = {
                         showFavorites = !showFavorites
                         if (showFavorites) {
                             // 三个视图互斥：进收藏就退掉分类与搜索，否则列表位置会打架
@@ -790,10 +863,20 @@ fun VodScreen(
                             status = "已回到片单"
                         }
                     }) {
-                        Text(
-                            if (showFavorites) "← 片单" else "★ ${favorites.size}",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                MediaHubIcons.Star,
+                                contentDescription = null,
+                                tint = if (showFavorites) MediaHubColors.Accent else MediaHubColors.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(Space.xs))
+                            Text(
+                                if (showFavorites) "片单" else "${favorites.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (showFavorites) MediaHubColors.Accent else MediaHubColors.TextSecondary,
+                            )
+                        }
                     }
                 },
             )
@@ -807,58 +890,23 @@ fun VodScreen(
                     status,
                     // 失败必须标红：这行是用户唯一必然会看到的位置，全用同一个颜色的话
                     // 「片单拉取失败」和「片单已更新」看起来一模一样。
-                    tone = if (status.contains("失败")) StatusTone.Error else StatusTone.Accent,
-                    modifier = Modifier.padding(top = 6.dp),
+                    tone = if (status.contains("失败")) StatusTone.Error else StatusTone.Neutral,
+                    modifier = Modifier.padding(top = Space.xs),
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(Space.sm))
 
-            // 搜索框与两个按钮同一行：省下的一整行（约 48dp）直接给了下方列表
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = keyword,
-                    onValueChange = { keyword = it },
-                    label = { Text("搜索片名 / 分类") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.padding(horizontal = 4.dp))
-                Button(
-                    onClick = {
-                        // 搜索前清掉分类与收藏：三个视图共用同一个列表位置，
-                        // 不清就会出现「点了搜索但列表还是收藏」—— 屏幕上毫无反应，看起来像卡住了
-                        showFavorites = false
-                        dismissCategory()
-                        status = "搜索「$keyword」…"
-                        scope.launch {
-                            val result = onSearch(keyword)
-                            outcome = result
-                            // 搜索结果必须回写到可见的状态行：标题在搜索框下方，
-                            // 键盘弹起时正好被挡住，用户点完「搜索」什么都看不到。
-                            status = when (result.state) {
-                                "empty" -> "请输入关键词"
-                                "error" -> "搜索失败：${shortError(null)}，可换个词或点「刷新片单」"
-                                else -> "搜索「${result.keyword}」：${result.results.size} 条"
-                            }
-                        }
-                    },
-                    shape = MaterialTheme.shapes.medium,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 18.dp,
-                        vertical = 12.dp,
-                    ),
-                ) { Text("搜索", style = MaterialTheme.typography.labelLarge) }
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                    onClick = {
-                        keyword = ""
-                        outcome = null
-                    },
-                ) { Text("清空", style = MaterialTheme.typography.labelMedium) }
-            }
+            // 搜索框统一走 SearchInputBar，去掉「搜索」「清空」两个按钮：
+            // 键盘上的「搜索」键提交，框内右侧已有清空按钮。省下的一整行（约 48dp）给了列表。
+            SearchInputBar(
+                value = keyword,
+                onValueChange = { keyword = it },
+                hint = "搜索片名 / 分类",
+                loading = searching,
+                onSubmit = { submitVodSearch() },
+            )
             if (searchHistory.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(Space.sm))
                 Text(
                     "历史：${searchHistory.joinToString(" / ")}",
                     style = MaterialTheme.typography.bodySmall,
@@ -869,10 +917,10 @@ fun VodScreen(
             // 只在站点真的给出了分类表（带 type_id）时出现 —— 拿不到 id 就宁可不显示，
             // 也不要摆一排点了必定空的分裂，那比没有分类更让人困惑。
             if (categories.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(Space.sm))
                 LazyRow(
                     modifier = Modifier.fillMaxWidth().height(34.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     item {
@@ -885,7 +933,7 @@ fun VodScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Space.sm))
 
             // 深色高亮用的是「谁在控制列表」而不是「点了哪个按钮」：
             // 搜索与分类是互斥的两个视图，同时亮着会让人以为结果是叠加的。
@@ -908,7 +956,7 @@ fun VodScreen(
             SectionHeader(
                 title = title,
                 trailing = "${shown.size} 条",
-                modifier = Modifier.padding(bottom = 4.dp),
+                modifier = Modifier.padding(bottom = Space.xs),
             )
 
             // 片单来源 / 失败提示。只在浏览全部片单时出现 —— 搜索无结果由 outcome 自己解释，
@@ -925,8 +973,8 @@ fun VodScreen(
                     if (hint != null) {
                         StatusLine(
                             hint,
-                            tone = if (load.failed) StatusTone.Error else StatusTone.Accent,
-                            modifier = Modifier.padding(bottom = 4.dp),
+                            tone = if (load.failed) StatusTone.Error else StatusTone.Neutral,
+                            modifier = Modifier.padding(bottom = Space.xs),
                         )
                     }
                 }
@@ -976,8 +1024,8 @@ fun VodScreen(
                     // 嵌套网格会有滚动冲突；分块后仍是同一个列表，分页/收藏视图共用一套状态。
                     items(posterRows, key = { row -> row.first().id }) { row ->
                         Row(
-                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                            Modifier.fillMaxWidth().padding(vertical = Space.xs),
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Space.sm),
                         ) {
                             row.forEach { vod ->
                                 val starred = vod.id in favoriteIds
@@ -990,20 +1038,25 @@ fun VodScreen(
                                     )
                                     // 收藏星标浮在右上角：改成小按钮叠在海报上，
                                     // 不再占列表的一整列（原来星标按钮把片名挤成两行）
-                                    androidx.compose.material3.TextButton(
-                                        onClick = {
-                                            val added = onToggleFavorite(vod)
-                                            status = if (added) "已收藏「${vod.name}」" else "已取消收藏「${vod.name}」"
-                                        },
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                        modifier = Modifier
+                                    // 星标换成矢量图标：Unicode 的 ★/☆ 在不同 ROM 字体里
+                                    // 大小和基线都不一样，压在海报上时有时几乎看不见。
+                                    Box(
+                                        Modifier
                                             .align(Alignment.TopEnd)
-                                            .size(32.dp),
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(Space.sm))
+                                            .clickable {
+                                                val added = onToggleFavorite(vod)
+                                                status = if (added) "已收藏「${vod.name}」" else "已取消收藏「${vod.name}」"
+                                            }
+                                            .padding(Space.sm),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(
-                                            if (starred) "★" else "☆",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (starred) MediaHubColors.Accent else Color.White,
+                                        Icon(
+                                            MediaHubIcons.Star,
+                                            contentDescription = if (starred) "取消收藏" else "收藏",
+                                            tint = if (starred) MediaHubColors.Accent else Color.White,
+                                            modifier = Modifier.size(24.dp),
                                         )
                                     }
                                 }
@@ -1018,24 +1071,30 @@ fun VodScreen(
                     if (activeCategory != null) {
                         item {
                             Column(
-                                Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                Modifier.fillMaxWidth().padding(vertical = Space.md),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 when {
-                                    paging -> StatusLine("加载中…", tone = StatusTone.Accent)
-                                    pageError.isNotEmpty() -> androidx.compose.material3.TextButton(
-                                        onClick = { scope.launch { loadPage(activeCategory, pageNo + 1) } },
-                                    ) { Text("第 ${pageNo + 1} 页失败，点此重试（$pageError）", style = MaterialTheme.typography.bodySmall) }
-                                    hasMore -> androidx.compose.material3.OutlinedButton(
-                                        onClick = { scope.launch { loadPage(activeCategory, pageNo + 1) } },
-                                        shape = MaterialTheme.shapes.medium,
-                                    ) {
-                                        Text(
-                                            if (pageCount > 0) "加载更多（第 ${pageNo + 1}/$pageCount 页）"
-                                            else "加载更多（第 ${pageNo + 1} 页）",
-                                            style = MaterialTheme.typography.labelLarge,
-                                        )
-                                    }
+                                    paging -> StatusLine("加载中…")
+                                    pageError.isNotEmpty() -> Text(
+                                        "第 ${pageNo + 1} 页失败，点此重试（$pageError）",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MediaHubColors.Error,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(Space.sm))
+                                            .clickable { scope.launch { loadPage(activeCategory, pageNo + 1) } }
+                                            .padding(horizontal = Space.md, vertical = Space.sm),
+                                    )
+                                    hasMore -> Text(
+                                        if (pageCount > 0) "加载更多（第 ${pageNo + 1}/$pageCount 页）"
+                                        else "加载更多（第 ${pageNo + 1} 页）",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MediaHubColors.TextSecondary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(Space.sm))
+                                            .clickable { scope.launch { loadPage(activeCategory, pageNo + 1) } }
+                                            .padding(horizontal = Space.lg, vertical = Space.sm),
+                                    )
                                     pageItems.isEmpty() -> StatusLine("该分类暂无内容")
                                     else -> StatusLine(
                                         // 站点说过总数就用它；没说过（含 2147483647 这类哨兵值）
@@ -1059,24 +1118,16 @@ fun VodScreen(
  */
 @Composable
 private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    // 选中态用实心琥珀 + 深色字：之前靠 surfaceVariant 与 primary 的差别区分，
-    // 深色底上两者亮度太接近，选中哪个基本看不出来。
-    val background = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.surfaceContainer
-    }
-    val foreground = if (selected) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    // 选中态用橙红实心胶囊（规范里「当前选中的东西」是强调色的合法去处），
+    // 未选中用浅灰底 + 次级文字。整页强调色仍只有它和底栏选中项两处。
+    val background = if (selected) MediaHubColors.Accent else MediaHubColors.SurfaceMuted
+    val foreground = if (selected) MediaHubColors.OnAccent else MediaHubColors.TextSecondary
     Box(
         Modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(999.dp))
             .background(background)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = Space.lg, vertical = Space.xs),
     ) {
         Text(
             label,
@@ -1102,18 +1153,19 @@ private fun FavoriteCard(
     onResume: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Card(
+    // 和首页续播卡片同一套：白底 + 1dp 描边 + 0 阴影。
+    // 原来是 surfaceContainer 灰底 + 0 阴影，在浅灰页面上像一块没擦干净的污渍。
+    androidx.compose.material3.Surface(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
+            .padding(vertical = Space.xs)
             .clickable(onClick = onOpen),
         shape = MaterialTheme.shapes.medium,
-        colors = androidx.compose.material3.CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 0.dp),
+        color = MediaHubColors.Surface,
+        shadowElevation = 0.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MediaHubColors.Outline),
     ) {
-        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 4.dp)) {
+        Column(Modifier.padding(start = Space.lg, end = Space.sm, top = Space.md, bottom = Space.xs)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -1125,7 +1177,7 @@ private fun FavoriteCard(
                     )
                     val meta = listOf(favorite.category, favorite.year).filter { it.isNotBlank() }.joinToString(" · ")
                     if (meta.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(Space.xs))
                         Text(
                             meta,
                             style = MaterialTheme.typography.bodySmall,
@@ -1134,17 +1186,9 @@ private fun FavoriteCard(
                     }
                 }
                 if (canResume) {
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = onResume,
-                        shape = MaterialTheme.shapes.medium,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 14.dp,
-                            vertical = 7.dp,
-                        ),
-                    ) {
-                        Text("续看", style = MaterialTheme.typography.labelMedium)
-                    }
+                    Spacer(Modifier.width(Space.sm))
+                    // 「续看」是这个页面里少数真正的主操作，用规范里的 PrimaryButton。
+                    PrimaryButton(text = "续看", onClick = onResume)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1152,22 +1196,21 @@ private fun FavoriteCard(
                     note,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (favorite.hasProgress) {
-                        MaterialTheme.colorScheme.primary
+                        MediaHubColors.TextPrimary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.weight(1f),
                 )
-                androidx.compose.material3.TextButton(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
-                    onClick = onRemove,
-                ) {
-                    Text(
-                        "取消收藏",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    "取消收藏",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MediaHubColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Space.xs))
+                        .clickable(onClick = onRemove)
+                        .padding(Space.sm),
+                )
             }
         }
     }
@@ -1208,15 +1251,12 @@ fun DetailScreen(
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 actions = {
-                    androidx.compose.material3.TextButton(onClick = { starred = onToggleFavorite() }) {
-                        Text(
-                            if (starred) "★ 已收藏" else "☆ 收藏",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (starred) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                    androidx.compose.material3.IconButton(onClick = { starred = onToggleFavorite() }) {
+                        Icon(
+                            MediaHubIcons.Star,
+                            contentDescription = if (starred) "取消收藏" else "收藏",
+                            tint = if (starred) MediaHubColors.Accent else MediaHubColors.TextSecondary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 },
@@ -1260,8 +1300,9 @@ fun DetailScreen(
                         color = MediaHubColors.TextSecondary,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-                        Text("视频", style = MaterialTheme.typography.labelMedium, color = MediaHubColors.Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Space.md)) {
+                        // 选中的详情 Tab 是强调色的合法去处；字重 SemiBold 不再用 Bold
+                        Text("视频", style = MaterialTheme.typography.labelMedium, color = MediaHubColors.Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                         Text("讨论", style = MaterialTheme.typography.labelMedium, color = MediaHubColors.TextTertiary)
                         Text("弹幕", style = MaterialTheme.typography.labelMedium, color = MediaHubColors.TextTertiary)
                     }
@@ -1319,12 +1360,13 @@ fun DetailScreen(
                             Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                "▶",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
+                            Icon(
+                                MediaHubIcons.Play,
+                                contentDescription = null,
+                                tint = MediaHubColors.TextTertiary,
+                                modifier = Modifier.size(16.dp),
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(Space.md))
                             Text(
                                 episode.name,
                                 style = MaterialTheme.typography.bodyLarge,

@@ -1,11 +1,13 @@
 package com.example.mediahub.core
 
 import com.example.mediahub.core.model.PlayerContent
+import com.example.mediahub.core.model.Vod
 import com.example.mediahub.core.parse.MockParseResolver
 import com.example.mediahub.core.parse.ParseDispatcher
 import com.example.mediahub.core.parse.ParseMode
 import com.example.mediahub.core.vod.MockSpider
 import com.example.mediahub.core.vod.SearchService
+import com.example.mediahub.core.vod.Spider
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -37,6 +39,30 @@ class SearchParseTest {
         val byCategory = service.search("电影")
         assertEquals(2, byCategory.results.size)
         assertTrue(byCategory.results.all { it.category == "电影" })
+    }
+
+    @Test
+    fun `search service caches non-empty results`() {
+        var calls = 0
+        val base = MockSpider()
+        val counting = object : Spider by base {
+            override fun searchContent(keyword: String): List<Vod> {
+                calls++
+                return base.searchContent(keyword)
+            }
+        }
+        val service = SearchService(counting)
+        val first = service.search("花朵")
+        assertEquals(1, first.results.size)
+        val second = service.search("  花朵  ")
+        assertEquals(1, second.results.size)
+        assertEquals(1, calls, "同一关键词第二次搜索应直接命中缓存，不再请求爬虫")
+
+        // 空结果也缓存一小会儿：源站搜索要几秒，连搜同一个词不该反复等
+        val none = service.search("不存在的片名")
+        assertTrue(none.results.isEmpty())
+        service.search("不存在的片名")
+        assertEquals(2, calls, "空结果在短 TTL 内也应命中缓存")
     }
 
     @Test

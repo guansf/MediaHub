@@ -46,9 +46,14 @@ class CatVodSpiderAdapter(
     override fun supportsVideo(): Boolean = overrides("detailContent") && overrides("playerContent")
 
     /** 类（含继承链）上是否覆写了某个 catvod 方法，还是落回宿主垫片的空实现。 */
-    private fun overrides(name: String): Boolean = runCatching {
+    private fun overrides(name: String): Boolean = overrides(name, -1)
+
+    /** 按方法名 + 参数个数判断：searchContent 有两个重载，只看名字会把两者混为一谈。 */
+    private fun overrides(name: String, paramCount: Int): Boolean = runCatching {
         spider.javaClass.methods.any {
-            it.name == name && it.declaringClass.name != SHIM_SPIDER_FQCN
+            it.name == name &&
+                (paramCount < 0 || it.parameterCount == paramCount) &&
+                it.declaringClass.name != SHIM_SPIDER_FQCN
         }
     }.getOrDefault(false)
 
@@ -113,13 +118,20 @@ class CatVodSpiderAdapter(
         call("detailContent(ids=[$id])") { spider.detailContent(listOf(id)) }
 
     override fun search(keyword: String): String {
-        val quick = call("searchContent(quick=false)") { spider.searchContent(keyword, false) }
-        if (quick.isNotBlank()) return quick
-
-        val paged = call("searchContent(pg=1)") { spider.searchContent(keyword, false, "1") }
-        if (paged.isNotBlank()) return paged
-
-        return call("searchContent(quick=true)") { spider.searchContent(keyword, true) }
+        // 只调用 jar 真正实现的那一个重载，不再串行兜底。
+        //
+        // 以前是 quick=false → 带页码 pg=1 → quick=true 依次试，本意是兼容
+        // 「只实现了某一个入口」的 jar。但这个 jar 两个重载都覆写了，而且
+        // 每个入口都会真的发一次网络请求：第一下超时后还要再等后面两轮，
+        // 单次搜索从 2 秒拖成 6 秒以上；用户等不及连点几次还会把源站打到限流。
+        // 用反射静态判断覆写了哪个入口，一次搜索只发一次请求。
+        return when {
+            overrides("searchContent", 3) && !overrides("searchContent", 2) ->
+                call("searchContent(pg=1)") { spider.searchContent(keyword, false, "1") }
+            overrides("searchContent", 2) ->
+                call("searchContent(quick=false)") { spider.searchContent(keyword, false) }
+            else -> ""
+        }
     }
 
     override fun player(flag: String, url: String): String =

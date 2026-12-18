@@ -29,9 +29,33 @@ public class SpiderDebug {
         log("spider", msg);
     }
 
+    /**
+     * jar 里 catch 到异常时调的是 log(Throwable)，只写 log(String) 会让它们
+     * 直接抛 NoSuchMethodError 中断调用 —— 表现为片单/分类随机加载失败。
+     */
+    public static void log(Throwable t) {
+        if (!enabled || t == null) return;
+        Log.w(TAG, Log.getStackTraceString(t), t);
+    }
+
+    public static void log(String tag, Throwable t) {
+        if (!enabled || t == null) return;
+        Log.w(TAG, "[" + tag + "] " + Log.getStackTraceString(t), t);
+    }
+
     public static void error(String msg) {
         if (!enabled) return;
         Log.e(TAG, trim(msg));
+    }
+
+    public static void error(Throwable t) {
+        if (!enabled || t == null) return;
+        Log.e(TAG, Log.getStackTraceString(t), t);
+    }
+
+    public static void error(String tag, String msg) {
+        if (!enabled) return;
+        Log.e(TAG, "[" + tag + "] " + trim(msg));
     }
 
     private static String trim(String msg) {

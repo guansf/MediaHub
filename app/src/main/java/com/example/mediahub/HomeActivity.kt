@@ -23,14 +23,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,15 +58,21 @@ import com.example.mediahub.core.vod.VodPage
 import com.example.mediahub.ui.theme.AppBottomBar
 import com.example.mediahub.ui.theme.AppTab
 import com.example.mediahub.ui.theme.ChannelTabs
+import com.example.mediahub.ui.theme.EmptyState
 import com.example.mediahub.ui.theme.MediaHubColors
 import com.example.mediahub.ui.theme.MediaHubTheme
 import com.example.mediahub.ui.theme.PosterCard
 import com.example.mediahub.ui.theme.PosterImage
+import com.example.mediahub.ui.theme.PrimaryButton
+import com.example.mediahub.ui.theme.SearchInputBar
 import com.example.mediahub.ui.theme.SectionHeader
+import com.example.mediahub.ui.theme.Space
 import com.example.mediahub.ui.theme.StatusLine
 import com.example.mediahub.ui.theme.StatusTone
 import com.example.mediahub.ui.theme.Tag
+import com.example.mediahub.ui.theme.posterFallbackColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -191,14 +193,17 @@ class HomeActivity : ComponentActivity() {
                 failed
             }
         }
-        categoriesState = withContext(Dispatchers.IO) {
+        // 分类取不到时保留上一次的分类表，不用空列表覆盖：分类条消失比
+        // 分类暂时是旧的更让人困惑。
+        val cats: List<VodCategory>? = withContext(Dispatchers.IO) {
             try {
                 AppState.source.spider.loadCategories()
             } catch (e: Exception) {
                 Log.e(TAG, "[CHECK] home categories failed: ${e.message}")
-                emptyList()
+                null
             }
         }
+        if (cats != null) categoriesState = cats
         // 片单就绪说明源站已经恢复，这时再给老记录补海报，避免冷启动打到演示源。
         fillResumePosters()
         return load
@@ -247,8 +252,11 @@ class HomeActivity : ComponentActivity() {
         }
 
     private suspend fun search(keyword: String): SearchOutcome = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
         try {
-            AppState.searchService.search(keyword)
+            val outcome = AppState.searchService.search(keyword)
+            Log.i(TAG, "[CHECK] home search keyword=${outcome.keyword} results=${outcome.results.size} cost=${System.currentTimeMillis() - started}ms")
+            outcome
         } catch (e: Exception) {
             Log.e(TAG, "[CHECK] home search failed: ${e.message}")
             SearchOutcome(keyword, emptyList(), "error")
@@ -384,6 +392,10 @@ fun HomeScreen(
     var paging by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf(0) }
+    // 搜索进行中：输入条显示转圈，同时挡住重复提交（等不到结果连点会把源站打限流）
+    var searching by remember { mutableStateOf(false) }
+    var searchKeyword by remember { mutableStateOf("") }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
     // 换 Tab 回来重新拉一次片单：设置页换源后，首页不能还挂着上一个源的推荐位。
@@ -415,8 +427,43 @@ fun HomeScreen(
     val rows = remember(shown) { shown.chunked(3) }
 
     fun clearSearch() {
+        searchJob?.cancel()
+        searching = false
         keyword = ""
         outcome = null
+    }
+
+    /**
+     * 提交搜索：必须等用户按下「搜索」键才发请求，逐字触发会把源站打爆。
+     *
+     * 同一个关键词正在搜时再按一次直接忽略：以前每次都新起协程，用户等不及
+     * 连按几下就叠出好几个并发请求，源站限流后全部超时，越点越慢。
+     */
+    fun submitSearch() {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) {
+            status = "请输入关键词"
+            return
+        }
+        if (searching && kw == searchKeyword) return
+        category = null
+        searching = true
+        searchKeyword = kw
+        status = "正在搜索「$kw」…"
+        // 换了关键词才取消上一次：旧结果晚回来时不会覆盖新关键词的结果
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            val result = onSearch(kw)
+            outcome = result
+            searching = false
+            // 成功时清空状态行：标题已经显示「搜索「kw」」，右侧已显示「N 条」，
+            // 再挂一行「搜索「kw」：N 条」是同一句话重复三遍。
+            status = when (result.state) {
+                "empty" -> "请输入关键词"
+                "error" -> "搜索失败，可去点播页重试"
+                else -> ""
+            }
+        }
     }
 
     fun openCategory(cat: VodCategory?, index: Int) {
@@ -488,22 +535,14 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .width(8.dp)
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "MediaHub",
-                            maxLines = 1,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    // 标题左边的橙红小方块去掉了：它每屏都在，占掉强调色预算里的一处，
+                    // 却没传达任何信息。品牌感交给字重，不靠色块。
+                    Text(
+                        "MediaHub",
+                        maxLines = 1,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 },
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -517,35 +556,18 @@ fun HomeScreen(
                 .fillMaxSize(),
         ) {
             item {
-                Column(Modifier.padding(horizontal = 16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = keyword,
-                            onValueChange = { keyword = it },
-                            placeholder = { Text("搜索片名 / 分类") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                category = null
-                                scope.launch {
-                                    val result = onSearch(keyword)
-                                    outcome = result
-                                    status = when (result.state) {
-                                        "empty" -> "请输入关键词"
-                                        "error" -> "搜索失败，可去点播页重试"
-                                        else -> "搜索「${result.keyword}」：${result.results.size} 条"
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                        ) { Text("搜索") }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
+                // 搜索框统一走 SearchInputBar：原来这里是 Material OutlinedTextField + Button，
+                // 和直播页那套胶囊条不是同一个东西，两页放一起像两个 App。
+                // 提交改成按输入法「搜索」键，不再额外放一个按钮——搜索框右边已经有清空键了。
+                SearchInputBar(
+                    value = keyword,
+                    onValueChange = { keyword = it },
+                    hint = "搜索片名 / 分类",
+                    loading = searching,
+                    onSubmit = { submitSearch() },
+                    modifier = Modifier.padding(horizontal = Space.lg),
+                )
+                Spacer(Modifier.height(Space.md))
                 ChannelTabs(
                     items = tabLabels,
                     selectedIndex = selectedTab,
@@ -562,9 +584,9 @@ fun HomeScreen(
                             if (cat != null) openCategory(cat, index)
                         }
                     },
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = Space.lg),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Space.md))
             }
 
             // 首页 Banner：影视仓把正在推荐的一条压在大图上，点图直接进详情。
@@ -573,17 +595,17 @@ fun HomeScreen(
                     HomeBanner(
                         vod = featured,
                         onClick = { onOpen(featured) },
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier = Modifier.padding(horizontal = Space.lg),
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(Space.lg))
                 }
             }
 
             if (resumeRecords.isNotEmpty() && outcome == null && category == null) {
                 item {
-                    Column(Modifier.padding(horizontal = 16.dp)) {
+                    Column(Modifier.padding(horizontal = Space.lg)) {
                         SectionHeader(title = "继续观看", trailing = "最近 ${resumeRecords.size} 条")
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(Space.md))
                         val resumeListState = rememberLazyListState()
                         // 置顶项换了（刚看完一部回首页）就把列表拉回起点：
                         // 否则停在原来的滑动位置，新记录正好落在屏幕外，看着像没更新
@@ -592,7 +614,7 @@ fun HomeScreen(
                         }
                         LazyRow(
                             state = resumeListState,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Space.md),
                         ) {
                             // key 用记录主键：补海报、换集后重排，卡片不会整行重建
                             items(resumeRecords, key = { it.key }) { record ->
@@ -615,53 +637,58 @@ fun HomeScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(Space.lg))
                 }
             }
 
             item {
-                Column(Modifier.padding(horizontal = 16.dp)) {
+                Column(Modifier.padding(horizontal = Space.lg)) {
                     val title = when {
                         outcome != null -> "搜索「${outcome!!.keyword}」"
                         category != null -> "分类「${category!!.name}」"
                         else -> "最新热门"
                     }
+                    val browsing = outcome == null && category == null
+                    // 标题行只放两样东西：标题 + 右侧一个动作。
+                    // 以前这里是「标题 + 计数 + 状态行 + 左对齐的查看全部按钮」四样，
+                    // 每个分区都因此多出一行留白，整页节奏被拉散。
                     SectionHeader(
                         title = title,
-                        trailing = "${shown.size} 条",
+                        trailing = if (browsing) "查看全部 ›" else "${shown.size} 条",
+                        onTrailingClick = if (browsing) onOpenVod else null,
                     )
-                    Spacer(Modifier.height(6.dp))
                     if (status.isNotBlank()) {
+                        Spacer(Modifier.height(Space.sm))
                         StatusLine(
                             status,
-                            tone = if (status.contains("失败")) StatusTone.Error else StatusTone.Accent,
-                            modifier = Modifier.padding(bottom = 4.dp),
+                            tone = if (status.contains("失败")) StatusTone.Error else StatusTone.Neutral,
                         )
                     }
-                    if (outcome == null && category == null) {
-                        TextButton(onClick = onOpenVod) { Text("查看全部 ›") }
-                    }
                     if (shown.isEmpty()) {
-                        Card(
-                            Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text("暂时没有片单", style = MaterialTheme.typography.titleMedium)
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "去点播页检查配置源，或点「刷新片单」重试",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Button(onClick = {
-                                    scope.launch {
-                                        onCatalogLoaded(catalogLoader())
-                                        clearSearch()
-                                    }
-                                }) { Text("刷新片单") }
-                            }
+                        Spacer(Modifier.height(Space.sm))
+                        // 搜索无结果和片单为空不是一回事：前者不该让用户去「刷新片单」，
+                        // 也不该暗示源坏了。
+                        if (outcome != null && outcome!!.state != "error") {
+                            EmptyState(
+                                text = "没有找到「${outcome!!.keyword}」相关影片，换个关键词试试",
+                            )
+                        } else {
+                            // 空态走统一组件：以前这里是手写的 Card + 标题 + 说明 + 按钮，
+                            // 和 EmptyState 是两套写法。
+                            EmptyState(
+                                text = "暂时没有片单，去点播页检查配置源",
+                                action = {
+                                    PrimaryButton(
+                                        text = "刷新片单",
+                                        onClick = {
+                                            scope.launch {
+                                                onCatalogLoaded(catalogLoader())
+                                                clearSearch()
+                                            }
+                                        },
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -670,9 +697,9 @@ fun HomeScreen(
             items(rows, key = { row -> row.first().id }) { row ->
                 Row(
                     Modifier
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = Space.lg, vertical = Space.xs)
                         .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {
                     row.forEach { vod ->
                         Box(Modifier.weight(1f)) {
@@ -695,7 +722,7 @@ fun HomeScreen(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = Space.md),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (paging) {
@@ -705,13 +732,22 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            TextButton(onClick = { loadMoreCategory() }) { Text("加载更多") }
+                            // 加载更多是次级动作：不用按钮，文字链即可，避免和「刷新片单」抢主操作位
+                            Text(
+                                "加载更多",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MediaHubColors.TextSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(Space.sm))
+                                    .clickable { loadMoreCategory() }
+                                    .padding(horizontal = Space.lg, vertical = Space.sm),
+                            )
                         }
                     }
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item { Spacer(Modifier.height(Space.xl)) }
         }
     }
 }
@@ -751,10 +787,12 @@ private fun HomeBanner(
         Column(
             Modifier
                 .align(Alignment.BottomStart)
-                .padding(14.dp),
+                .padding(Space.lg),
         ) {
-            Tag("专题", color = MediaHubColors.Accent)
-            Spacer(Modifier.height(6.dp))
+            // 「专题」压在海报上：白字 + 半透明黑底，任何亮度的图片上都能读。
+            // 强调色留给底栏选中项和进度条。
+            Tag("专题", color = Color.White, containerColor = Color(0x66000000))
+            Spacer(Modifier.height(Space.sm))
             Text(
                 vod.name,
                 style = MaterialTheme.typography.titleLarge,
@@ -784,19 +822,26 @@ private fun ResumeCard(
     percent: Int,
     onClick: () -> Unit,
 ) {
-    Card(
-        Modifier
+    // 用 Surface + 描边而不是裸 Card：MediaCard 自带 12dp 内边距，这里图片要顶到边，
+    // 套不上；分层语言保持一致（白底 + 1dp 描边 + 0 阴影）。
+    androidx.compose.material3.Surface(
+        modifier = Modifier
             // 116 而不是 104：按剧去重后标题要能看出「第几集」，窄一点就被省略掉
             .width(116.dp)
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
+        color = MediaHubColors.Surface,
+        shadowElevation = 0.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MediaHubColors.Outline),
     ) {
         Column {
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(70.dp)
-                    .background(MediaHubColors.SurfaceMuted),
+                    // 占位色和 PosterCard 用同一套：原来的浅灰底 + 白字在浅色页面上
+                    // 几乎看不见，看着像「加载失败」而不是「海报还没到」。
+                    .background(posterFallbackColor(title)),
             ) {
                 // 首字兜底垫在图片下方：海报还在下、或者防盗链拿不到时，
                 // 显示的是一块和剧名对得上的色底，而不是无信息的灰块
@@ -811,7 +856,7 @@ private fun ResumeCard(
                     PosterImage(url = pic, contentDescription = title, modifier = Modifier.fillMaxSize())
                 }
             }
-            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Column(Modifier.padding(horizontal = Space.sm, vertical = Space.sm)) {
                 Text(
                     title,
                     style = MaterialTheme.typography.labelMedium,
@@ -826,7 +871,7 @@ private fun ResumeCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(Space.xs))
                 Box(
                     Modifier
                         .fillMaxWidth()

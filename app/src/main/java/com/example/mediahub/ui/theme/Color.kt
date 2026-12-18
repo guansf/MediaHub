@@ -32,6 +32,15 @@ object MediaHubColors {
     val AccentContainer = Color(0xFFFFEDE8)
     val OnAccent = Color(0xFFFFFFFF)
 
+    /**
+     * 次级色：中性灰蓝。
+     *
+     * 以前 secondary/tertiary 和 primary 一样都是橙红，结果所有 Material 组件
+     * （Tag、分割线、图标、Checkbox…）默认都泛红，一屏里强调色能有七八处。
+     * 次级色必须是中性的，强调色才有「强调」的意义。
+     */
+    val Secondary = Color(0xFF5B6B8C)
+
     // ── 播放器（详情页内的深色区域，独立于全局浅色主题）──
     val PlayerBackground = Color(0xFF1B1533)
     val PlayerText = Color(0xFFEAE6F5)

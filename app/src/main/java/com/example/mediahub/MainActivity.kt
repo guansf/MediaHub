@@ -20,18 +20,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,12 +55,15 @@ import com.example.mediahub.core.model.Channel
 import com.example.mediahub.ui.theme.AppBottomBar
 import com.example.mediahub.ui.theme.AppTab
 import com.example.mediahub.ui.theme.ChannelTabs
+import com.example.mediahub.ui.theme.MediaHubColors
+import com.example.mediahub.ui.theme.MediaHubIcons
 import com.example.mediahub.ui.theme.MediaHubTheme
 import com.example.mediahub.ui.theme.MediaCard
+import com.example.mediahub.ui.theme.PrimaryButton
 import com.example.mediahub.ui.theme.SearchInputBar
 import com.example.mediahub.ui.theme.SectionHeader
+import com.example.mediahub.ui.theme.Space
 import com.example.mediahub.ui.theme.StatusLine
-import com.example.mediahub.ui.theme.StatusTone
 import com.example.mediahub.ui.theme.Tag
 
 /** 遥控器命令：Activity 采集按键后转成命令，MainScreen 观察并消费。 */
@@ -372,24 +374,14 @@ fun MainScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        // 琥珀色小方块作品牌锚点，替代之前没有标识的纯文字标题
-                        Box(
-                            Modifier
-                                .width(8.dp)
-                                .height(8.dp)
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "MediaHub",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    // 和首页/点播页一致：纯文字标题，不占强调色预算
+                    Text(
+                        text = "MediaHub",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 },
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -402,8 +394,8 @@ fun MainScreen(
         Column(
             Modifier
                 .padding(padding)
-                .padding(horizontal = 16.dp)
-                .padding(top = 4.dp)
+                .padding(horizontal = Space.lg)
+                .padding(top = Space.xs)
                 .fillMaxSize()
         ) {
             // 影视仓式顶部搜索条 + 频道分组 Tab
@@ -413,21 +405,23 @@ fun MainScreen(
                 value = keyword,
                 onValueChange = { keyword = it },
                 hint = "搜索频道 / 分组",
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = Space.sm),
             )
             ChannelTabs(
                 items = groups,
                 selectedIndex = groupIndex,
                 onSelect = { idx -> groupIndex = idx },
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = Space.sm),
             )
 
             // 上次看的频道：这一页是电视直播，历史必须只认直播 ——
             // 之前取的是全类型最新一条，刚看完点播剧回来，这里会显示那部剧集。
             resume?.let { record ->
+                // 上次观看：去掉 highlighted 的橙红底。原来这里是「橙红浅底 +
+                // 橙红标题 + 橙红按钮」三处强调色叠在一张卡上，同一屏里还有选中的
+                // 分组 Tab 和底栏，整页泛红。现在只留「播放」这一个主按钮用强调色。
                 MediaCard(
-                    modifier = Modifier.padding(bottom = 10.dp),
-                    highlighted = true,
+                    modifier = Modifier.padding(bottom = Space.md),
                     onClick = { onResumePlay(record) },
                 ) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -435,9 +429,9 @@ fun MainScreen(
                             Text(
                                 "上次观看",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MediaHubColors.TextSecondary,
                             )
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(Space.xs))
                             Text(
                                 record.title,
                                 style = MaterialTheme.typography.titleMedium,
@@ -451,19 +445,11 @@ fun MainScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Button(
+                        Spacer(Modifier.width(Space.sm))
+                        PrimaryButton(
+                            text = if (record.kind == WatchKind.LIVE) "播放" else "续播",
                             onClick = { onResumePlay(record) },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                horizontal = 14.dp,
-                                vertical = 8.dp,
-                            ),
-                        ) {
-                            Text(
-                                if (record.kind == WatchKind.LIVE) "▶ 播放" else "▶ 续播",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -471,21 +457,19 @@ fun MainScreen(
             SectionHeader(
                 title = "频道列表",
                 trailing = "${filtered.size} 个",
-                modifier = Modifier.padding(bottom = 6.dp),
+                modifier = Modifier.padding(bottom = Space.sm),
             )
 
             if (digitHint.value.isNotEmpty()) {
                 StatusLine(
                     "遥控器：${digitHint.value}",
-                    tone = StatusTone.Accent,
-                    modifier = Modifier.padding(bottom = 4.dp),
+                    modifier = Modifier.padding(bottom = Space.xs),
                 )
             }
             if (filtered.isEmpty()) {
                 StatusLine(
                     if (keyword.isBlank()) "这个分组下没有频道" else "没有匹配「$keyword」的频道",
-                    tone = StatusTone.Accent,
-                    modifier = Modifier.padding(vertical = 8.dp),
+                    modifier = Modifier.padding(vertical = Space.sm),
                 )
             }
             LazyColumn(Modifier.weight(1f), state = listState) {
@@ -493,10 +477,13 @@ fun MainScreen(
                 items(filtered, key = { it.id }) { channel ->
                     val requester = focusRequesters.getOrPut(channel.id) { FocusRequester() }
                     val isSelected = channel == selected.value
-                    Card(
+                    // 选中态不用整行橙红底：一屏有几十行，任何一行都能被选中，
+                    // 橙红底一出现就把「上次观看」的播放按钮、选中的分组 Tab 全盖过去。
+                    // 改成白卡 + 1dp 描边，选中靠左侧色条 + 文字加深两项区分。
+                    Surface(
                         Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 3.dp)
+                            .padding(vertical = Space.xs)
                             // 点即播，同时把选中态挪过去：否则播完返回，
                             // 列表高亮还停在上一个频道，和上方「上次观看」对不上
                             .clickable {
@@ -507,18 +494,15 @@ fun MainScreen(
                             .onFocusChanged { if (it.isFocused) selected.value = channel }
                             .focusable(true),
                         shape = MaterialTheme.shapes.medium,
-                        colors = androidx.compose.material3.CardDefaults.cardColors(
-                            // 选中态用容器色高亮 + 左侧色条，比整行换字色更不刺眼
-                            containerColor = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
+                        color = MediaHubColors.Surface,
+                        shadowElevation = 0.dp,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isSelected) MediaHubColors.OutlineStrong else MediaHubColors.Outline,
                         ),
-                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 0.dp),
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            Modifier.padding(horizontal = Space.lg, vertical = Space.md),
                             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                         ) {
                             // 选中指示条：遥控器/触摸下「当前在哪个频道」一眼可见
@@ -527,12 +511,15 @@ fun MainScreen(
                                     .width(3.dp)
                                     .height(20.dp)
                                     .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                                    // 用正文深色而不是橙红：这一屏的强调色预算已经被
+                                    // 「选中的分组 Tab + 播放主按钮 + 底栏」三项占满，
+                                    // 频道选中态靠「深色条 + 文字加深 + 描边加深」三项区分，够了。
                                     .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primary
+                                        if (isSelected) MediaHubColors.TextPrimary
                                         else androidx.compose.ui.graphics.Color.Transparent,
                                     ),
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(Space.md))
                             Text(
                                 text = channel.name,
                                 modifier = Modifier.weight(1f),
@@ -548,15 +535,14 @@ fun MainScreen(
                             if (channel.group.isNotBlank()) {
                                 Tag(channel.group)
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "▶",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                            Spacer(Modifier.width(Space.sm))
+                            // ▶ 换成矢量图标：字符三角在不同字体里大小差一倍，
+                            // 选中时还跟着变橙红，又多占一处强调色。
+                            Icon(
+                                MediaHubIcons.Play,
+                                contentDescription = null,
+                                tint = MediaHubColors.TextTertiary,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
