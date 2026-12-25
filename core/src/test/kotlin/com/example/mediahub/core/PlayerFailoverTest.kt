@@ -226,4 +226,23 @@ class PlayerFailoverTest {
         assertEquals(1, partial.size)
         assertEquals(Quality.HD, partial.first().quality) // 无 quality 字段时按线路名推断
     }
+
+    // ---------- 起播后补线路 ----------
+
+    @Test
+    fun mergeKeepsCurrentAndFailureState() {
+        val fallback = candidate("默认")
+        val planner = FailoverPlanner(listOf(fallback))
+        assertNull(planner.markFailed(fallback, FailureKind.NETWORK))
+
+        val added = planner.merge(listOf(candidate("线路2"), candidate("1080P"), fallback))
+        assertEquals(2, added)
+        assertEquals(3, planner.ordered.size)
+        // 按清晰度降序：1080P 排最前，但当前在播的仍是「默认」，不能被顶掉
+        assertEquals("1080P", planner.ordered.first().lineFlag)
+        assertEquals(fallback, planner.current())
+        assertEquals(1, planner.attempts)
+        assertEquals(listOf("默认"), planner.failedFlags())
+        assertEquals(0, planner.merge(listOf(candidate("1080P"))))
+    }
 }

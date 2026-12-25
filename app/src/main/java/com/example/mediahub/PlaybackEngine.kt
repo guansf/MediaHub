@@ -560,6 +560,34 @@ class PlaybackEngine(
         }
     }
 
+    /**
+     * 起播后补线路：首页「继续观看」只带一条地址，详情拉回来后把同集其它线路并进来。
+     *
+     * 按 URL 去重：当前在播的地址已经占了一个候选，不能再以另一条线路名重复加入，
+     * 否则「线路1 / 线路2」会是同一个地址。合并只更新列表与失败换线顺序，
+     * 不重启播放器、不打断当前播放。返回实际新增条数。
+     */
+    fun mergeCandidates(extra: List<PlayCandidate>): Int {
+        val knownUrls = allCandidates.map { it.url }.toSet()
+        val unique = extra.filter { it.url.isNotEmpty() && it.url !in knownUrls }
+        val added = planner.merge(unique)
+        if (added == 0) return 0
+        allCandidates = allCandidates + unique
+        _state.update {
+            it.copy(
+                candidates = planner.ordered,
+                qualities = QualityFilter.availableQualities(allCandidates),
+                failedFlags = planner.failedFlags(),
+            )
+        }
+        Log.i(
+            PlayerActivity.TAG,
+            "[CHECK] candidates merged: +$added total=${planner.ordered.size} " +
+                "ordered=${planner.ordered.map { "${it.lineFlag}/${it.quality.label}" }}",
+        )
+        return added
+    }
+
     /** 缓存槽的键：剧名 hash 足够，槽位只在本机用，不需要可读性。 */
     private fun cacheKey(title: String): String = KEY_CACHED_PLAYLIST_PREFIX + Integer.toHexString(title.hashCode())
 

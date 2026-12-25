@@ -9,7 +9,6 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.mediahub.core.player.EpisodeRef
 import com.example.mediahub.core.player.PlayCandidate
-import com.example.mediahub.core.player.Quality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -73,33 +72,8 @@ class PlaybackService : MediaSessionService() {
      */
     private suspend fun resolveEpisode(episode: EpisodeRef): List<PlayCandidate> =
         withContext(Dispatchers.IO) {
-            val spider = AppState.source.spider
-            val dispatcher = AppState.source.dispatcher
-            episode.lines.mapNotNull { line ->
-                runCatching {
-                    val content = spider.playerContent(line.flag, line.url)
-                    val result = dispatcher.dispatch(content, line.flag)
-                    Log.i(
-                        PlayerActivity.TAG,
-                        "[CHECK] auto next line=${line.flag} ep=${episode.name} " +
-                            "mode=${result.mode} via=${result.via} url=${result.url}",
-                    )
-                    PlayCandidate(
-                        title = episode.name,
-                        url = result.url,
-                        lineFlag = line.flag,
-                        headers = result.headers,
-                        parseMode = result.mode,
-                        via = result.via,
-                        quality = Quality.detect(line.flag),
-                    )
-                }.onFailure {
-                    Log.e(
-                        PlayerActivity.TAG,
-                        "[CHECK] auto next line=${line.flag} ep=${episode.name} resolve failed: ${it.message}",
-                    )
-                }.getOrNull()
-            }
+            val source = AppState.source
+            VodCandidateResolver.resolve(source.spider, source.dispatcher, episode)
         }
 
     /**

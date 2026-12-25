@@ -289,34 +289,59 @@ class HomeActivity : ComponentActivity() {
     }
 
     /**
-     * 「继续观看」只有一条播放地址，没有剧集清单 —— 播完最后一帧引擎就不知道下一集是什么。
+     * 「继续观看」只有一条播放地址，没有剧集清单，也没有同集的其它线路。
      *
-     * 这里在起播后异步问一次详情补上清单。补不上的代价只是少一次自动连播，
+     * 起播后异步问一次详情，把清单和同集其它线路一并补齐：清单供自动连播，
+     * 线路供播放页手动切换。补不上的代价只是少一次自动连播/切线路，
      * 绝不影响正在播的内容，所以整段都吞异常。
      */
     private fun hydratePlaylist(record: WatchRecord) {
         if (record.kind != WatchKind.VOD || record.title.isBlank()) return
         lifecycleScope.launch {
             // 先等播放器把标题写出来，再决定要不要发网络请求：
-            // 缓存命中时引擎已经有清单，这一次搜索+详情纯属白发
+            // 缓存命中时引擎已经有清单和线路，这一次搜索+详情纯属白发
             val engine = awaitEngine() ?: return@launch
-            val current = engine.currentTitle()
-            if (!current.contains(record.title.substringBefore(" · "))) {
-                Log.i(TAG, "[CHECK] resume playlist dropped: 当前在播 $current")
+            val keyword = record.title.substringBefore(" · ")
+            fun stillPlaying(): Boolean = engine.currentTitle().contains(keyword)
+            if (!stillPlaying()) {
+                Log.i(TAG, "[CHECK] resume hydrate dropped: 当前在播 ${engine.currentTitle()}")
                 return@launch
             }
-            if (engine.hasPlaylist()) {
-                Log.i(TAG, "[CHECK] resume playlist skipped: 引擎已有清单")
+            if (engine.hasPlaylist() && engine.state.value.candidates.size > 1) {
+                Log.i(TAG, "[CHECK] resume hydrate skipped: 清单与线路已就绪")
                 return@launch
             }
-            val playlist = withContext(Dispatchers.IO) { loadPlaylist(record) } ?: return@launch
-            val index = PlaylistMatcher.indexOf(playlist, record.title)
-            if (index < 0) {
-                Log.w(TAG, "[CHECK] resume playlist no episode match: ${playlist.title} title=${record.title}")
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val playlist = loadPlaylist(record) ?: return@runCatching null
+                    val index = PlaylistMatcher.indexOf(playlist, record.title)
+                    if (index < 0) {
+                        Log.w(TAG, "[CHECK] resume playlist no episode match: ${playlist.title} title=${record.title}")
+                        return@runCatching null
+                    }
+                    val source = AppState.source
+                    val candidates = VodCandidateResolver.resolve(
+                        source.spider,
+                        source.dispatcher,
+                        playlist.episodes[index],
+                    )
+                    Triple(playlist, index, candidates)
+                }.onFailure {
+                    Log.e(TAG, "[CHECK] resume hydrate failed: ${it.message}")
+                }.getOrNull()
+            } ?: return@launch
+            // IO 期间用户可能已经换了片，合并前再确认一次，别把别的剧的线路灌进来
+            if (!stillPlaying()) {
+                Log.i(TAG, "[CHECK] resume hydrate dropped after io: 当前在播 ${engine.currentTitle()}")
                 return@launch
             }
-            Log.i(TAG, "[CHECK] resume playlist ready: ${playlist.title} ep=${index + 1}/${playlist.episodes.size}")
-            engine.attachPlaylist(playlist, index)
+            val (playlist, index, candidates) = loaded
+            val added = engine.mergeCandidates(candidates)
+            Log.i(TAG, "[CHECK] resume candidates ready: +$added title=${record.title}")
+            if (!engine.hasPlaylist()) {
+                Log.i(TAG, "[CHECK] resume playlist ready: ${playlist.title} ep=${index + 1}/${playlist.episodes.size}")
+                engine.attachPlaylist(playlist, index)
+            }
         }
     }
 

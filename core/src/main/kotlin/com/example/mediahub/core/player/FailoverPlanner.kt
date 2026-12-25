@@ -17,7 +17,8 @@ class FailoverPlanner(
 ) {
 
     /** 排好序的候选，索引 0 为默认首选。 */
-    val ordered: List<PlayCandidate> = candidates.sortedByDescending { it.quality.rank }
+    var ordered: List<PlayCandidate> = candidates.sortedByDescending { it.quality.rank }
+        private set
 
     private val failed = mutableSetOf<String>()
 
@@ -72,6 +73,25 @@ class FailoverPlanner(
         if (i < 0) return false
         index = i
         return true
+    }
+
+    /**
+     * 起播后补线路：把异步解析出来的同集其它线路并进当前列表，返回实际新增条数。
+     *
+     * 保持当前在播候选的 [index]、失败记录与尝试次数不变，避免补线路把正在播的
+     * 线路顶掉，或让自动换线计数归零。按 [PlayCandidate.key] 去重，重复调用安全。
+     */
+    fun merge(extra: List<PlayCandidate>): Int {
+        val known = ordered.map { it.key }.toSet()
+        val additions = extra.filter { it.key !in known }
+        if (additions.isEmpty()) return 0
+        val currentKey = current()?.key
+        val merged = (ordered + additions).sortedByDescending { it.quality.rank }
+        ordered = merged
+        if (currentKey != null) {
+            index = merged.indexOfFirst { it.key == currentKey }.coerceAtLeast(0)
+        }
+        return additions.size
     }
 
     /** 用户手动点「重试」：清空失败记录与计数，回到首选线路。 */

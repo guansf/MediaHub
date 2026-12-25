@@ -48,10 +48,11 @@ import com.example.mediahub.core.history.WatchRecord
 import com.example.mediahub.core.model.Vod
 
 import com.example.mediahub.core.player.CandidateCodec
+import com.example.mediahub.core.player.EpisodeLine
+import com.example.mediahub.core.player.EpisodeRef
 import com.example.mediahub.core.player.PlayCandidate
 import com.example.mediahub.core.player.PlaylistBuilder
 import com.example.mediahub.core.player.PlaylistCodec
-import com.example.mediahub.core.player.Quality
 import com.example.mediahub.core.vod.CatalogCache
 import com.example.mediahub.shim.PowDetector
 import com.example.mediahub.core.vod.CatalogLoad
@@ -499,38 +500,21 @@ class VodActivity : ComponentActivity() {
      */
     private fun playEpisode(detail: VodDetail, episodeIndex: Int) {
         lifecycleScope.launch {
+            val episodeName = detail.lines.firstNotNullOfOrNull { it.episodes.getOrNull(episodeIndex) }?.name
+                ?: "第${episodeIndex + 1}集"
+            val episode = EpisodeRef(
+                name = episodeName,
+                lines = detail.lines.mapNotNull { line ->
+                    line.episodes.getOrNull(episodeIndex)?.let { EpisodeLine(line.flag, it.url) }
+                },
+            )
             val candidates: List<PlayCandidate> = withContext(Dispatchers.IO) {
-                detail.lines.mapNotNull { line ->
-                    val episode = line.episodes.getOrNull(episodeIndex) ?: return@mapNotNull null
-                    try {
-                        val content = spider.playerContent(line.flag, episode.url)
-                        val result = dispatcher.dispatch(content, line.flag)
-                        Log.i(
-                            TAG,
-                            "[CHECK] vod play line=${line.flag} episode=${episode.name} needParse=${dispatcher.needParse(content, line.flag)} " +
-                                "mode=${result.mode} via=${result.via} url=${result.url}",
-                        )
-                        PlayCandidate(
-                            title = episode.name,
-                            url = result.url,
-                            lineFlag = line.flag,
-                            headers = result.headers,
-                            parseMode = result.mode,
-                            via = result.via,
-                            quality = Quality.detect(line.flag),
-                        )
-                    } catch (e: Exception) {
-                        Log.e(TAG, "[CHECK] vod play line=${line.flag} resolve failed: ${e.message}")
-                        null
-                    }
-                }
+                VodCandidateResolver.resolve(spider, dispatcher, episode)
             }
             if (candidates.isEmpty()) {
                 Log.e(TAG, "[CHECK] vod play no candidate for ${detail.vod.name} ep=$episodeIndex")
                 return@launch
             }
-            val episodeName = detail.lines.firstNotNullOfOrNull { it.episodes.getOrNull(episodeIndex) }?.name
-                ?: "第${episodeIndex + 1}集"
             Log.i(TAG, "[CHECK] vod candidates=${candidates.size} lines=${candidates.map { it.lineFlag }} target=$episodeName")
 
             // 追剧的锚点：只有已收藏的剧才更新「看到第几集」，否则随便点开一部片
