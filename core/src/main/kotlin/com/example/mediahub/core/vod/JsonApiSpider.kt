@@ -1,12 +1,13 @@
 package com.example.mediahub.core.vod
 
+import java.net.URLEncoder
+
 import com.example.mediahub.core.config.Json
 import com.example.mediahub.core.model.PlayerContent
 import com.example.mediahub.core.model.Vod
 import com.example.mediahub.core.net.HttpGet
 import com.example.mediahub.core.net.get
 import com.example.mediahub.core.util.HtmlText
-import java.net.URLEncoder
 
 /**
  * 真实 JSON API 爬虫，对接 TVBox 生态最常见的采集站协议（type=1）。

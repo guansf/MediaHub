@@ -102,8 +102,6 @@ class WatchHistory(private val maxEntries: Int = 30) {
     fun latest(kind: WatchKind? = null): WatchRecord? =
         if (kind == null) items.firstOrNull() else items.firstOrNull { it.kind == kind }
 
-    fun recent(limit: Int): List<WatchRecord> = items.take(limit.coerceAtLeast(0))
-
     /** 可续播的记录，按最近优先。直播没有时长，天然被过滤掉。 */
     fun resumable(limit: Int = 10): List<WatchRecord> =
         items.filter { it.resumable() }.take(limit.coerceAtLeast(0))

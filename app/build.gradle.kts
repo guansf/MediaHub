@@ -42,8 +42,8 @@ android {
         applicationId = "com.example.mediahub"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1-mvp"
+        versionCode = 2
+        versionName = "0.2-mvp"
 
         ndk {
             // Chaquopy 17 起只提供 64 位 CPython 运行时，32 位 ABI 已不再支持。

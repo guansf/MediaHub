@@ -1,13 +1,8 @@
 package com.example.mediahub.core
 
-import com.example.mediahub.core.player.CandidateCodec
-import com.example.mediahub.core.player.PlayCandidate
-import com.example.mediahub.core.player.Quality
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 
 /** 内置 mock 数据，让"列频道 → 显示节目单 → 播放"完全离线可验证。 */
 object MockData {
@@ -90,81 +85,4 @@ object MockData {
             append("</tv>")
         }
     }
-
-    /**
-     * JSON 格式 EPG（对象映射 shape），覆盖今天/明天/后天三天，用于验证日期切换。
-     * 每个频道每天 5 档节目，从 08:00 起每 3 小时一档。
-     */
-    fun mockEpgJson(): String {
-        val tz = TimeZone.getTimeZone("GMT+8")
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = tz }
-        val dayStart = Calendar.getInstance(tz).apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        val schedule = mapOf(
-            "CCTV1" to listOf("早间新闻", "午间新闻", "下午剧场", "新闻联播", "晚间剧场"),
-            "CCTV5" to listOf("体育晨报", "赛事直播", "体坛快讯", "晚间赛事", "体育之夜"),
-            "HUNANTV" to listOf("晨间剧场", "午间资讯", "电视剧场", "黄金档", "深夜剧场"),
-        )
-        val dayLabels = listOf("", "·次日", "·第三日")
-
-        val body = schedule.entries.joinToString(",") { (channelId, titles) ->
-            val items = buildList {
-                for (day in 0..2) {
-                    titles.forEachIndexed { i, title ->
-                        val start = dayStart + day * 86_400_000L + 8 * 3_600_000L + i * 3 * 3_600_000L
-                        add(
-                            """{"start":"${fmt.format(Date(start))}",""" +
-                                """"end":"${fmt.format(Date(start + 3 * 3_600_000L))}",""" +
-                                """"title":"$title${dayLabels[day]}"}"""
-                        )
-                    }
-                }
-            }
-            "\"$channelId\":[${items.joinToString(",")}]"
-        }
-        return "{$body}"
-    }
-
-    /**
-     * 换线容错演练用的候选列表（已编码，供 Intent 传参）。
-     *
-     * 三条线路按清晰度倒序，正好构成一条完整故障链：
-     * 1. 坏链（本机 1 号端口无人监听）→ 必然连接失败，触发自动换线
-     * 2. 防盗链端点（校验 Referer）→ 请求头生效才能拿到内容，同时验证 headers 贯通
-     * 3. 内置 raw 视频 → 兜底，保证演练最终能播
-     *
-     * [guardedUrl] 由 App 内的回环探针提供（每次端口不同），
-     * 这样校验端和播放器在同一台设备上，不受电脑防火墙与 adb 端口映射稳定性影响。
-     */
-    fun mockFailoverCandidates(guardedUrl: String): String = CandidateCodec.encode(
-        listOf(
-            PlayCandidate(
-                title = "换线演练",
-                url = "http://127.0.0.1:1/dead.m3u8",
-                lineFlag = "线路1(坏链)",
-                quality = Quality.UHD4K,
-            ),
-            PlayCandidate(
-                title = "换线演练",
-                url = guardedUrl,
-                lineFlag = "线路2(防盗链)",
-                headers = mapOf(
-                    "Referer" to "https://mediahub.local/",
-                    "User-Agent" to "MediaHub-Drill/1.0",
-                ),
-                quality = Quality.FHD,
-            ),
-            PlayCandidate(
-                title = "换线演练",
-                url = LOCAL_VIDEO,
-                lineFlag = "线路3(本地)",
-                quality = Quality.HD,
-            ),
-        )
-    )
 }

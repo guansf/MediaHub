@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.mediahub.ui.theme.AppBottomBar
 import com.example.mediahub.ui.theme.AppTab
-import com.example.mediahub.ui.theme.MediaHubColors
 import com.example.mediahub.ui.theme.MediaHubTheme
 import com.example.mediahub.ui.theme.MediaCard
 import com.example.mediahub.ui.theme.SectionHeader

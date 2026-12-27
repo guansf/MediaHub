@@ -1,7 +1,5 @@
 package com.example.mediahub
 
-import com.example.mediahub.core.parse.ProxyLocal
-
 /**
  * 宿主侧的本地反代地址注册表。
  *
@@ -38,16 +36,4 @@ object LocalProxyBridge {
     /** 回环反代地址（App 内播放器用）。未就绪时返回空串，让调用方显式报错。 */
     fun proxyBase(): String = if (loopbackPort > 0) "http://127.0.0.1:$loopbackPort/proxy" else ""
 
-    /**
-     * 把一条播放候选改写成反代地址。
-     *
-     * 只在候选带请求头（说明源站要校验 UA/Referer）且有类型提示时才改，
-     * 避免把本地 android.resource / 无头直链也套一层反代。
-     */
-    fun wrap(url: String, type: String, headers: Map<String, String>): String {
-        val base = proxyBase()
-        if (base.isBlank()) return url
-        if (headers.isEmpty()) return url
-        return ProxyLocal.proxyUrl(base, type, url, headers)
-    }
 }

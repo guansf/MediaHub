@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -24,9 +25,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.example.mediahub.core.favorite.Favorite
 import com.example.mediahub.core.history.WatchKind
 import com.example.mediahub.core.history.WatchRecord
 import com.example.mediahub.core.model.Vod
@@ -51,7 +55,6 @@ import com.example.mediahub.core.player.VodPlaylist
 import com.example.mediahub.core.vod.CatalogCache
 import com.example.mediahub.shim.PowDetector
 import com.example.mediahub.core.vod.CatalogLoad
-import com.example.mediahub.core.vod.CatalogOrigin
 import com.example.mediahub.core.vod.SearchOutcome
 import com.example.mediahub.core.vod.VodCategory
 import com.example.mediahub.core.vod.VodPage
@@ -60,6 +63,7 @@ import com.example.mediahub.ui.theme.AppTab
 import com.example.mediahub.ui.theme.ChannelTabs
 import com.example.mediahub.ui.theme.EmptyState
 import com.example.mediahub.ui.theme.MediaHubColors
+import com.example.mediahub.ui.theme.MediaHubIcons
 import com.example.mediahub.ui.theme.MediaHubTheme
 import com.example.mediahub.ui.theme.PosterCard
 import com.example.mediahub.ui.theme.PosterImage
@@ -93,6 +97,8 @@ class HomeActivity : ComponentActivity() {
     private var categoriesState by mutableStateOf<List<VodCategory>>(emptyList())
     private var reloadToken by mutableStateOf(0)
     private var resumeRecords by mutableStateOf<List<WatchRecord>>(emptyList())
+    /** 首页「我的收藏」：只取当前站点的收藏，换源后跟着刷新。 */
+    private var favoritesState by mutableStateOf<List<Favorite>>(emptyList())
     /** 片单状态提到 Activity：冷启动先把上次快照塞进来秒显，网络回来再替换。 */
     private var catalogState by mutableStateOf<CatalogLoad?>(null)
     /** 设置页换了配置源再按返回时，首页要重新拉片单，不能还挂着上一个源的推荐位。 */
@@ -111,6 +117,14 @@ class HomeActivity : ComponentActivity() {
         AppState.startRestore(this)
         sourceUrlAtCreate = VodSourceStore.get(this).url()
         refreshResume()
+        refreshFavorites()
+        // 冷启动时 AppState 先在演示源上恢复，真实站点要等异步恢复完成；
+        // 只等片单加载完再刷收藏会让首页顶栏在片单慢时长时间显示「收藏 0」
+        // （这台设备上 catvod 片单能等 50 秒）。恢复一落地就按真实站点重算。
+        lifecycleScope.launch {
+            AppState.awaitRestore()
+            refreshFavorites()
+        }
 
         setContent {
             MediaHubTheme {
@@ -125,6 +139,9 @@ class HomeActivity : ComponentActivity() {
                     onCategoryPage = { category, page -> loadCategoryPage(category, page) },
                     onOpen = { vod -> openDetail(vod) },
                     onResumePlay = { record -> resumePlay(record) },
+                    favorites = favoritesState,
+                    onOpenFavorite = { favorite -> openDetailById(favorite.vodId) },
+                    onOpenFavorites = { openFavorites() },
                     onOpenVod = { openVod() },
                     onOpenLive = { openLive() },
                     onOpenSettings = { openTab(SettingsActivity::class.java) },
@@ -136,6 +153,7 @@ class HomeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshResume()
+        refreshFavorites()
         if (firstResume) {
             firstResume = false
         } else if (catalogLoadedAt == 0L ||
@@ -165,6 +183,13 @@ class HomeActivity : ComponentActivity() {
         val records = WatchHistoryStore.get(this).resumableVod(RESUME_LIMIT)
         resumeRecords = records
         Log.i(TAG, "[CHECK] home resume entries=${records.size} ${records.map { it.title }}")
+    }
+
+    /** 收藏和观看记录一样按站点隔离：进页面、从详情/收藏页回来都要重读。 */
+    private fun refreshFavorites() {
+        val site = AppState.siteKey()
+        favoritesState = favStore.onSite(site)
+        Log.i(TAG, "[CHECK] home favorites site=$site count=${favoritesState.size}")
     }
 
     /** 片单来自点播页同一份缓存：首页与点播页看到的列表必须一致。 */
@@ -204,6 +229,8 @@ class HomeActivity : ComponentActivity() {
             }
         }
         if (cats != null) categoriesState = cats
+        // 启动恢复完成后 siteKey 可能从 demo 变成真实站点，收藏要按新站点重算。
+        refreshFavorites()
         // 片单就绪说明源站已经恢复，这时再给老记录补海报，避免冷启动打到演示源。
         fillResumePosters()
         return load
@@ -271,6 +298,23 @@ class HomeActivity : ComponentActivity() {
     private fun openDetail(vod: Vod) {
         Log.i(TAG, "[CHECK] home open detail id=${vod.id} name=${vod.name}")
         startActivity(detailIntent(this, vod.id))
+    }
+
+    private fun openDetailById(vodId: String) {
+        Log.i(TAG, "[CHECK] home open favorite detail id=$vodId")
+        startActivity(detailIntent(this, vodId))
+    }
+
+    /**
+     * 首页进收藏夹：带参数进点播页的收藏视图。
+     * 不能用 openTab（REORDER_TO_FRONT 复用已有实例时新 Intent 会丢），
+     * 与首页进详情同属带参二级跳转，返回时自然回到首页。
+     */
+    private fun openFavorites() {
+        Log.i(TAG, "[CHECK] home open favorites count=${favoritesState.size}")
+        startActivity(Intent(this, VodActivity::class.java).apply {
+            putExtra("showFavorites", true)
+        })
     }
 
     private fun resumePlay(record: WatchRecord) {
@@ -403,6 +447,9 @@ fun HomeScreen(
     onCategoryPage: suspend (VodCategory, Int) -> VodPage,
     onOpen: (Vod) -> Unit,
     onResumePlay: (WatchRecord) -> Unit,
+    favorites: List<Favorite>,
+    onOpenFavorite: (Favorite) -> Unit,
+    onOpenFavorites: () -> Unit,
     onOpenVod: () -> Unit,
     onOpenLive: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -572,6 +619,30 @@ fun HomeScreen(
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
+                actions = {
+                    TextButton(
+                        onClick = onOpenFavorites,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = Space.sm,
+                            vertical = Space.xs,
+                        ),
+                    ) {
+                        Icon(
+                            MediaHubIcons.Star,
+                            contentDescription = "我的收藏",
+                            tint = MediaHubColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(Space.xs))
+                        Text(
+                            "收藏 ${favorites.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MediaHubColors.TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                },
             )
         },
     ) { padding ->
@@ -658,6 +729,36 @@ fun HomeScreen(
                                     progress = record.positionLabel(),
                                     percent = record.percent() ?: 0,
                                     onClick = { onResumePlay(record) },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(Space.lg))
+                }
+            }
+
+            // 我的收藏：把「收藏了但找不到在哪看」这件事在首屏解决掉。
+            if (favorites.isNotEmpty() && outcome == null && category == null) {
+                item {
+                    Column(Modifier.padding(horizontal = Space.lg)) {
+                        SectionHeader(
+                            title = "我的收藏",
+                            trailing = "查看全部 ›",
+                            onTrailingClick = onOpenFavorites,
+                        )
+                        Spacer(Modifier.height(Space.md))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                            items(favorites, key = { it.key }) { favorite ->
+                                // 收藏只存标题等短字段，海报从当前片单里按 vodId 取；
+                                // 片单还没到/这条不在首页时由 PosterCard 用片名首字兜底。
+                                val pic = catalog?.items
+                                    ?.firstOrNull { it.id == favorite.vodId }
+                                    ?.pic.orEmpty()
+                                PosterCard(
+                                    title = favorite.title,
+                                    pic = pic,
+                                    onClick = { onOpenFavorite(favorite) },
+                                    modifier = Modifier.width(96.dp),
                                 )
                             }
                         }

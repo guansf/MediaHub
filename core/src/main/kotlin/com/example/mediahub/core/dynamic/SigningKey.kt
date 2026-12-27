@@ -102,8 +102,6 @@ object SigningKeySet {
         val isEmpty: Boolean get() = entries.isEmpty()
     }
 
-    private const val DEFAULT_NOT_AFTER = 0L
-
     /** 解析内置信任根。只接受 `root=true` 的条目，避免把数据密钥误当根。 */
     fun parseRoots(json: String): List<SigningKey> {
         val obj = Json.asObject(Json.parse(json))

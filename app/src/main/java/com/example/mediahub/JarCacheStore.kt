@@ -233,16 +233,6 @@ class JarCacheStore(private val root: File) {
         clearPart(url, declaredMd5)
     }
 
-    /** 清掉所有半成品（不留任何一个）。 */
-    fun clearAllParts(): Int {
-        val files = runCatching { root.listFiles() }.getOrNull() ?: return 0
-        var n = 0
-        files.filter { it.name.startsWith("part-") }
-            .forEach { if (runCatching { it.delete() }.getOrDefault(false)) n++ }
-        if (n > 0) Log.i(TAG, "[CHECK] cache: 清理残留半成品 $n 个文件")
-        return n
-    }
-
     /**
      * 按时间打扫。
      *

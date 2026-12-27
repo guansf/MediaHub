@@ -39,12 +39,4 @@ object ShimRegistry {
             "但当前宿主里找不到它 —— 检查 APK 是否编入了该垫片包，或 jar 里是否夹带了同名类。"
     }
 
-    /** 给出 jar 引用了但宿主未覆盖的包，用于启动时自检。 */
-    @JvmStatic
-    fun unsupportedPackages(referenced: Collection<String>): List<String> {
-        val thirdParty = referenced.filter {
-            it.startsWith("gson.") || it.startsWith("jsoup.") || it.startsWith("okhttp3.")
-        }
-        return thirdParty.filterNot { name -> SPECS.any { it.label == name.substringBefore('.') } }.distinct()
-    }
 }

@@ -35,11 +35,6 @@ class LiveSourceStore private constructor(context: Context) {
             .apply()
     }
 
-    /** 只更新缓存原文（离线兜底刷新），地址不变。 */
-    fun saveRaw(raw: String) {
-        prefs.edit().putString(KEY_RAW, raw).apply()
-    }
-
     /** 清除自定义源，回到内置演示源。 */
     fun clear() {
         prefs.edit().remove(KEY_URL).remove(KEY_RAW).apply()

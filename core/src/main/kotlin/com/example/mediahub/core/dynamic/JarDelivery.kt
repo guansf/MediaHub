@@ -40,9 +40,6 @@ data class JarDelivery(
 /** jar 完整性异常单独成类：它和「网络失败」「类名推导失败」是完全不同的处置方式。 */
 class JarIntegrityException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-/** 类名推导失败也单独成类：上层要据此决定提示「换 jar」还是「换 api 名」。 */
-class CspResolveException(message: String, cause: Throwable? = null) : Exception(message, cause)
-
 object JarIntegrity {
     fun md5Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }

@@ -98,8 +98,6 @@ class SearchService(private val spider: Spider) {
         }
     }
 
-    fun clearHistory() = synchronized(historyLock) { _history.clear() }
-
     private class CacheEntry(val results: List<Vod>, val expiresAt: Long)
 
     companion object {

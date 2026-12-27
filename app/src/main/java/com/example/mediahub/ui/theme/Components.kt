@@ -296,20 +296,6 @@ fun Tag(
     )
 }
 
-/** 页面底部的操作条容器：等宽两列，按钮之间留 12dp。 */
-@Composable
-fun ActionRow(
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Space.md),
-        verticalAlignment = Alignment.CenterVertically,
-        content = { content() },
-    )
-}
-
 /** 空态：一句说明 + 可选的动作按钮，避免留白让人以为「点了没生效」。 */
 @Composable
 fun EmptyState(
@@ -333,17 +319,6 @@ fun EmptyState(
             action()
         }
     }
-}
-
-/** 细分割线：比 Material 默认更淡，避免在深色底上切出生硬的格子感。 */
-@Composable
-fun HairLine(modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant),
-    )
 }
 
 /**
@@ -377,24 +352,6 @@ fun PrimaryButton(
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
-}
-
-/** 描边容器：给输入框之外的可点区域用，比 Card 轻一档。 */
-@Composable
-fun OutlinedBox(
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(12.dp),
-        content = content,
-    )
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -692,33 +649,6 @@ fun PosterCard(
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(enabledBadge, style = MaterialTheme.typography.labelSmall, color = Color.White)
-            }
-        }
-    }
-}
-
-/** 横向海报行：分区标题 + 一行海报（固定高度，超出横向滚动）。 */
-@Composable
-fun PosterRow(
-    title: String,
-    items: List<Pair<String, String>>, // title to pic
-    onOpen: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    trailing: String? = null,
-) {
-    Column(modifier.fillMaxWidth()) {
-        SectionHeader(title = title, trailing = trailing)
-        Spacer(Modifier.height(Space.md))
-        androidx.compose.foundation.lazy.LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(Space.md),
-        ) {
-            itemsIndexed(items) { _, (name, pic) ->
-                PosterCard(
-                    title = name,
-                    pic = pic,
-                    onClick = { onOpen(name) },
-                    modifier = Modifier.width(96.dp),
-                )
             }
         }
     }

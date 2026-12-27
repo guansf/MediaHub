@@ -175,7 +175,6 @@ data class ResumePlan(
     val reason: String,
 ) {
     val isRestart: Boolean get() = offset <= 0L
-    val reusedBytes: Long get() = offset
 }
 
 /**

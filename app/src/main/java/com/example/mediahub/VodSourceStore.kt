@@ -37,16 +37,6 @@ class VodSourceStore private constructor(context: Context) {
             .apply()
     }
 
-    /**
-     * 只改名字。
-     *
-     * 名字要在「点加载」之前落盘：加载时 AppState 会读它来定标题，
-     * 加载完再写就只能等下一次点击才生效了。
-     */
-    fun saveName(name: String) {
-        prefs.edit().putString(KEY_NAME, name.trim()).apply()
-    }
-
     /** 清除真实源，回到内置演示源。名字一起清：留着下次换源会张冠李戴。 */
     fun clear() {
         prefs.edit().remove(KEY_URL).remove(KEY_NAME).apply()

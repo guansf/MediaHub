@@ -22,7 +22,6 @@ import com.example.mediahub.core.dynamic.ScriptKind
 import com.example.mediahub.core.dynamic.SigningKeySet
 import com.example.mediahub.core.dynamic.SpiderNetBridge
 import com.example.mediahub.core.live.TvBoxConfig
-import com.example.mediahub.core.model.Vod
 import com.example.mediahub.core.net.NetworkException
 import com.example.mediahub.core.net.NetworkPolicy
 import com.example.mediahub.core.vod.AssembledSource
@@ -348,14 +347,6 @@ object AppState {
 
     /** 动态演示默认打的采集站接口（第九轮已验证真机可达，只读片单不带播放源）。 */
     const val DEMO_DYNAMIC_API = "https://api.ffzyapi.com/api.php/provide/vod/"
-
-    /** jar 缓存概况（UI 与日志用）。 */
-    fun jarCacheStats(context: android.content.Context): String =
-        JarCacheStore.forContext(context).stats()
-
-    /** 清空 jar 缓存，返回删除的文件数。 */
-    fun clearJarCache(context: android.content.Context): Int =
-        JarCacheStore.forContext(context).clearAll()
 
     /** 是否已经走过完整初始化。四个一级页都会进 App，不能每进一次就把真源重置成演示源。 */
     @Volatile

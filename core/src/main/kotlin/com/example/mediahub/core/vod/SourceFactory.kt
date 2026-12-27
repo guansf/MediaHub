@@ -2,7 +2,6 @@ package com.example.mediahub.core.vod
 
 import com.example.mediahub.core.config.AppConfig
 import com.example.mediahub.core.config.Site
-import com.example.mediahub.core.model.Vod
 import com.example.mediahub.core.net.HttpGet
 import com.example.mediahub.core.parse.JsonApiParseResolver
 import com.example.mediahub.core.parse.MockParseResolver
@@ -20,7 +19,6 @@ data class AssembledSource(
     val spider: Spider,
     val dispatcher: ParseDispatcher,
     val site: Site?,
-    val parseEndpoints: List<String>,
     val vipFlags: List<String>,
 )
 
@@ -63,7 +61,7 @@ object SourceFactory {
         val resolvers = buildResolvers(config.parses, http, flags.toSet(), sniffBridge)
         val dispatcher = ParseDispatcher(resolvers = resolvers, vipFlags = flags.toSet())
 
-        return AssembledSource(spider, dispatcher, site, config.parses, flags)
+        return AssembledSource(spider, dispatcher, site, flags)
     }
 
     /**

@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,12 +25,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,7 +59,6 @@ import com.example.mediahub.core.player.PlaylistCodec
 import com.example.mediahub.core.vod.CatalogCache
 import com.example.mediahub.shim.PowDetector
 import com.example.mediahub.core.vod.CatalogLoad
-import com.example.mediahub.core.vod.CatalogOrigin
 import com.example.mediahub.core.vod.SearchOutcome
 import com.example.mediahub.core.vod.VodCategory
 import com.example.mediahub.core.vod.VodDetail
@@ -147,15 +149,9 @@ class VodActivity : ComponentActivity() {
         Log.i(TAG, "[CHECK] parsers registered: ${dispatcher.resolverNames}")
         refreshFavorites()
 
-        // 首页点海报进详情：直接带 vod_id 过来，避免让用户再搜一遍片名。
+        // 首页点海报/收藏进详情：直接带 vod_id 过来，避免让用户再搜一遍片名。
         // 这里只传 id 不传详情对象：详情数据必须走当前源的 spider，传对象会跨源串数据。
-        intent.getStringExtra("vodDetailId")?.takeIf { it.isNotBlank() }?.let { vodId ->
-            Log.i(TAG, "[CHECK] vod detail requested from intent id=$vodId")
-            lifecycleScope.launch {
-                AppState.awaitRestore()
-                openDetailById(vodId)
-            }
-        }
+        val startDetailId = intent.getStringExtra("vodDetailId")?.takeIf { it.isNotBlank() }
 
         // adb 设源入口：中文域名没法用 `input text` 输入，只能这样传入 UTF-8 地址。
         // 走的是和界面手填完全相同的 loadReal 路径。
@@ -175,6 +171,37 @@ class VodActivity : ComponentActivity() {
         // 必须在 preset 落盘之后读，否则 intent 入口会被自己误判成「外部换源」。
         lastSeenSourceUrl = VodSourceStore.get(this).url()
 
+        // 同首页：启动恢复是异步的，收藏按站点隔离，恢复完成后要按真实站点重算，
+        // 否则冷启动直接进收藏夹会先显示空表，直到片单请求（可能几十秒）结束才出现。
+        lifecycleScope.launch {
+            AppState.awaitRestore()
+            refreshFavorites()
+        }
+
+        if (startDetailId != null) {
+            Log.i(TAG, "[CHECK] vod detail requested from intent id=$startDetailId")
+            // 带详情 id 进来是「直接打开某部片」的二级页面，不是点播 Tab：
+            // 不能先把片单摆上屏再异步换详情，否则用户会看到一屏点播列表闪过（甚至以为点错了）。
+            // 先占位转圈，详情回来直接整屏替换；拉不到才退回点播片单，不留死转圈。
+            setContent {
+                MediaHubTheme {
+                    DetailOpeningScreen()
+                }
+            }
+            lifecycleScope.launch {
+                AppState.awaitRestore()
+                if (!openDetailById(startDetailId)) {
+                    Log.e(TAG, "[CHECK] vod detail open failed, fallback to catalog id=$startDetailId")
+                    showVodScreen()
+                }
+            }
+        } else {
+            showVodScreen()
+        }
+    }
+
+    /** 点播 Tab 界面（片单/搜索/分类/收藏夹）。 */
+    private fun showVodScreen() {
         setContent {
             MediaHubTheme {
                 VodScreen(
@@ -196,6 +223,7 @@ class VodActivity : ComponentActivity() {
                     onResumeFavorite = { favorite -> resumeFavorite(favorite) },
                     onRemoveFavorite = { favorite -> removeFavorite(favorite) },
                     reloadToken = reloadToken,
+                    initialShowFavorites = intent.getBooleanExtra("showFavorites", false),
                     onOpenSettings = {
                         Log.i(TAG, "[CHECK] vod open settings from source row")
                         openTab(SettingsActivity::class.java)
@@ -464,7 +492,7 @@ class VodActivity : ComponentActivity() {
      * 按 id 取详情并渲染。首页/搜索结果可能只带 id；详情一律重新问当前 spider，
      * 这样换源之后点旧条目不会拿上一站的详情串数据。
      */
-    private suspend fun openDetailById(vodId: String, fallbackName: String = "") {
+    private suspend fun openDetailById(vodId: String, fallbackName: String = ""): Boolean {
         val detail = withContext(Dispatchers.IO) {
             try {
                 spider.detailContent(vodId)
@@ -475,7 +503,7 @@ class VodActivity : ComponentActivity() {
         }
         if (detail == null) {
             Log.e(TAG, "[CHECK] vod detail null for id=$vodId fallback=$fallbackName")
-            return
+            return false
         }
         Log.i(
             TAG,
@@ -491,6 +519,7 @@ class VodActivity : ComponentActivity() {
                 ) { episodeIndex -> playEpisode(detail, episodeIndex) }
             }
         }
+        return true
     }
 
     /**
@@ -581,6 +610,8 @@ fun VodScreen(
     onRemoveFavorite: (Favorite) -> Unit,
     /** 设置页换过配置源后自增：片单要按新源重拉。0 是首次进入。 */
     reloadToken: Int,
+    /** 从首页收藏入口进来时直接打开收藏视图。 */
+    initialShowFavorites: Boolean = false,
     /** 配置源只在设置页改；点播页这一行只是入口。 */
     onOpenSettings: () -> Unit,
     onOpenHome: () -> Unit = {},
@@ -595,7 +626,7 @@ fun VodScreen(
     var searchJob by remember { mutableStateOf<Job?>(null) }
     // 收藏视图。它和搜索、分类三者互斥：同一个列表位置只能有一个数据源，
     // 否则会出现「切到收藏了但下面的列表还是片单」这种串台。
-    var showFavorites by remember { mutableStateOf(false) }
+    var showFavorites by remember { mutableStateOf(initialShowFavorites) }
     // 地址只认用户存过的那一个，不再给构建期测试地址兜底：
     // 验证期那个 127.0.0.1 是本机 mock，留在默认地址里会让真机用户以为"线路是本地的"。
     // 没配地址就该是空的——点播页本身有内置演示片单，不靠一个死地址撑首屏。
@@ -832,35 +863,40 @@ fun VodScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    androidx.compose.material3.IconButton(onClick = {
-                        showFavorites = !showFavorites
-                        if (showFavorites) {
-                            // 三个视图互斥：进收藏就退掉分类与搜索，否则列表位置会打架
-                            dismissCategory()
-                            outcome = null
-                            status = if (favorites.isEmpty()) {
-                                "还没有收藏：在片单或详情页点 ☆ 就能收藏"
+                    // 用 TextButton 而不是 IconButton：图标 +「收藏 N / 返回片单」需要按文字宽度
+                    // 撑开，塞在 48dp 的 IconButton 里会被挤成竖排两行（「片\n单」）。
+                    TextButton(
+                        onClick = {
+                            showFavorites = !showFavorites
+                            if (showFavorites) {
+                                // 三个视图互斥：进收藏就退掉分类与搜索，否则列表位置会打架
+                                dismissCategory()
+                                outcome = null
+                                status = if (favorites.isEmpty()) {
+                                    "还没有收藏：在片单或详情页点 ☆ 就能收藏"
+                                } else {
+                                    "收藏 ${favorites.size} 部：点条目进详情，点「续看」接着上次"
+                                }
                             } else {
-                                "收藏 ${favorites.size} 部：点条目进详情，点「续看」接着上次"
+                                status = "已回到片单"
                             }
-                        } else {
-                            status = "已回到片单"
-                        }
-                    }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                MediaHubIcons.Star,
-                                contentDescription = null,
-                                tint = if (showFavorites) MediaHubColors.Accent else MediaHubColors.TextSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(Space.xs))
-                            Text(
-                                if (showFavorites) "片单" else "${favorites.size}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (showFavorites) MediaHubColors.Accent else MediaHubColors.TextSecondary,
-                            )
-                        }
+                        },
+                        contentPadding = PaddingValues(horizontal = Space.sm, vertical = Space.xs),
+                    ) {
+                        Icon(
+                            MediaHubIcons.Star,
+                            contentDescription = if (showFavorites) "返回片单" else "打开收藏夹",
+                            tint = if (showFavorites) MediaHubColors.Accent else MediaHubColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(Space.xs))
+                        Text(
+                            if (showFavorites) "返回片单" else "收藏 ${favorites.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (showFavorites) MediaHubColors.Accent else MediaHubColors.TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 },
             )
@@ -880,44 +916,48 @@ fun VodScreen(
             }
             Spacer(Modifier.height(Space.sm))
 
-            // 搜索框统一走 SearchInputBar，去掉「搜索」「清空」两个按钮：
-            // 键盘上的「搜索」键提交，框内右侧已有清空按钮。省下的一整行（约 48dp）给了列表。
-            SearchInputBar(
-                value = keyword,
-                onValueChange = { keyword = it },
-                hint = "搜索片名 / 分类",
-                loading = searching,
-                onSubmit = { submitVodSearch() },
-            )
-            if (searchHistory.isNotEmpty()) {
-                Spacer(Modifier.height(Space.sm))
-                Text(
-                    "历史：${searchHistory.joinToString(" / ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // 收藏视图是一个独立的「追剧列表」，搜索框/历史/分类条对它没有意义，
+            // 混在上面既占高度又会让人误以为还能在收藏里搜片；进收藏时整块收起。
+            if (!showFavorites) {
+                // 搜索框统一走 SearchInputBar，去掉「搜索」「清空」两个按钮：
+                // 键盘上的「搜索」键提交，框内右侧已有清空按钮。省下的一整行（约 48dp）给了列表。
+                SearchInputBar(
+                    value = keyword,
+                    onValueChange = { keyword = it },
+                    hint = "搜索片名 / 分类",
+                    loading = searching,
+                    onSubmit = { submitVodSearch() },
                 )
-            }
-            // 分类条：横向滚动，占用固定 34dp。
-            // 只在站点真的给出了分类表（带 type_id）时出现 —— 拿不到 id 就宁可不显示，
-            // 也不要摆一排点了必定空的分裂，那比没有分类更让人困惑。
-            if (categories.isNotEmpty()) {
-                Spacer(Modifier.height(Space.sm))
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().height(34.dp),
-                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    item {
-                        CategoryChip(label = "全部", selected = category == null) { openCategory(null) }
-                    }
-                    items(categories) { item ->
-                        CategoryChip(label = item.name, selected = category?.id == item.id) {
-                            openCategory(item)
+                if (searchHistory.isNotEmpty()) {
+                    Spacer(Modifier.height(Space.sm))
+                    Text(
+                        "历史：${searchHistory.joinToString(" / ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                // 分类条：横向滚动，占用固定 34dp。
+                // 只在站点真的给出了分类表（带 type_id）时出现 —— 拿不到 id 就宁可不显示，
+                // 也不要摆一排点了必定空的分裂，那比没有分类更让人困惑。
+                if (categories.isNotEmpty()) {
+                    Spacer(Modifier.height(Space.sm))
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().height(34.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        item {
+                            CategoryChip(label = "全部", selected = category == null) { openCategory(null) }
+                        }
+                        items(categories) { item ->
+                            CategoryChip(label = item.name, selected = category?.id == item.id) {
+                                openCategory(item)
+                            }
                         }
                     }
                 }
+                Spacer(Modifier.height(Space.sm))
             }
-            Spacer(Modifier.height(Space.sm))
 
             // 深色高亮用的是「谁在控制列表」而不是「点了哪个按钮」：
             // 搜索与分类是互斥的两个视图，同时亮着会让人以为结果是叠加的。
@@ -939,7 +979,9 @@ fun VodScreen(
             }
             SectionHeader(
                 title = title,
-                trailing = "${shown.size} 条",
+                // 收藏视图的列表来自 favorites，不是 shown（片单）；用 shown.size 会显示成
+                // 「追剧收藏 · 18 条」而下面只有 1 张卡。
+                trailing = "${if (showFavorites) favorites.size else shown.size} 条",
                 modifier = Modifier.padding(bottom = Space.xs),
             )
 
@@ -973,7 +1015,7 @@ fun VodScreen(
                                 if (otherSiteFavorites > 0) {
                                     "这个源下没有收藏\n另有 $otherSiteFavorites 条属于其它源，切回对应源可见"
                                 } else {
-                                    "还没有收藏\n在片单里点条目右侧的 ☆，或在详情页点右上角「☆ 收藏」"
+                                    "还没有收藏\n在片单里点海报右上角的 ☆，或在详情页点右上角 ☆"
                                 },
                             )
                         }
@@ -1207,6 +1249,33 @@ private fun Favorite.toVod(): Vod = Vod(
     category = category,
     year = year,
 )
+
+/** 直接打开详情时的占位页：只有转圈和提示，不把点播片单先闪出来。 */
+@Composable
+private fun DetailOpeningScreen() {
+    androidx.compose.material3.Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MediaHubColors.Background,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            CircularProgressIndicator(
+                color = MediaHubColors.Accent,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(28.dp),
+            )
+            Spacer(Modifier.height(Space.sm))
+            Text(
+                "正在打开…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MediaHubColors.TextSecondary,
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

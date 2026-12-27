@@ -48,48 +48,6 @@ class LoopbackProbeServer(private val context: Context) {
     /** 不校验的对照组地址（用于区分「网络不通」和「头没带上」）。 */
     val openUrl: String get() = "http://127.0.0.1:$port/open/clip.mp4"
 
-    /**
-     * POST 回显端点：收到什么 body 就回什么。
-     *
-     * 用来验证 catvod 垫片里的 `SpiderReq.post` / `AndroidHttp.post` 真的把表单送出去了 ——
-     * 采集站的搜索是表单 POST，只有 GET 的话「片单能出、搜索恒空」，而本地 mock 测不出来。
-     * 回显而不是固定应答，是为了能同时核对 Content-Type 与 body 内容。
-     */
-    val postEchoUrl: String get() = "http://127.0.0.1:$port/catvod/post"
-
-    /**
-     * jar 下发端点：`spider` 字段里的远程地址。
-     *
-     * 为什么要在 App 内自己发：csp 链路的验证点是「下载 → md5 校验 → 拆包 → 类名推导」，
-     * 而把 jar 放到电脑上起 HTTP 服务会被防火墙入站拦截、adb reverse 也会被 daemon 重启弄丢，
-     * 每次都变成环境问题排查。放在回环地址上，这条链路就是离线可复现的。
-     */
-    fun jarUrl(name: String): String = "http://127.0.0.1:$port/jar/$name"
-
-    /**
-     * Python 爬虫演练源：TVBox JSON API 协议。
-     *
-     * 走回环而不是公网采集站的理由和 jar 下发一样——离线可复现。
-     * 额外的好处是：Python 侧的 `req()` 走 `PyBridge → SpiderNetBridge`，
-     * 这里的请求日志能直接证明「Python 的网络请求确实经过宿主出口」。
-     */
-    val pyApiUrl: String get() = "http://127.0.0.1:$port/py/api"
-
-    /** gson 垫片的数据源（远端 JSON）。 */
-    val shimJsonUrl: String get() = "http://127.0.0.1:$port/shim/json"
-
-    /** jsoup 垫片的数据源（远端 HTML）。 */
-    val shimHtmlUrl: String get() = "http://127.0.0.1:$port/shim/html"
-
-    /**
-     * proxyLocal 演练的「源站」地址：一个带防盗链的 m3u8。
-     *
-     * 直接请求会 403（无 Referer），走反代时由反代带上 Referer 才能取到 —— 这就把
-     * 「反代是否真的转发了请求头」变成一个二值结论。m3u8 里刻意用相对路径的
-     * 分片与 key，用来证明反代把每行 URI 都改写了（否则播放器会去 127.0.0.1 上
-     * 找不存在的 /seg/ 路径）。
-     */
-    val proxySourceUrl: String get() = "http://127.0.0.1:$port/proxy-src/master.m3u8"
 
     /**
      * proxyLocal 反代端点的基址。
@@ -104,28 +62,6 @@ class LoopbackProbeServer(private val context: Context) {
     fun proxyUrl(type: String, target: String, headers: Map<String, String>): String =
         ProxyLocal.proxyUrl(proxyBaseUrl, type, target, headers)
 
-    /**
-     * WebView 嗅探演练的「待解析网页」。
-     *
-     * 模拟真实解析站返回的 parse=1 页面：HTML 里用 <video>/<source> 引用一条
-     * .mp4 播放地址。WebView 加载它时会真的发出 /sniff/stream/clip.mp4 请求，
-     * 于是 shouldInterceptRequest 能拦到一条符合视频格式判据的 URL —— 把
-     * 「嗅探是否生效」变成一个二值结论，而不是靠 DOM 文本瞎猜。
-     */
-    val sniffPageUrl: String get() = "http://127.0.0.1:$port/sniff/page.html"
-
-    /**
-     * 让接下来 [times] 次 jar 请求在发到 [eachBytes] 字节处**强制断开**。
-     *
-     * 为什么不能用「另一个 URL」来模拟断流：半成品是按地址寻址的，换个地址就等于换了一份
-     * 字节流，续传规划会正确地拒绝续（这是对的），于是演练永远触发不到续传。
-     * 所以断流必须发生在**同一个 URL** 上，用一个一次性开关。
-     */
-    fun armCut(times: Int, eachBytes: Int) {
-        cutEachBytes = eachBytes
-        cutRemaining.set(times)
-        Log.i(TAG, "[CHECK] probe cut armed: next $times request(s) 只发 $eachBytes 字节")
-    }
 
     @Synchronized
     fun start() {

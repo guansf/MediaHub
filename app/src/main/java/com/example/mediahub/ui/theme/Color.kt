@@ -16,7 +16,6 @@ object MediaHubColors {
     // ── 背景与表面 ──
     val Background = Color(0xFFF5F6F8)
     val Surface = Color(0xFFFFFFFF)
-    val SurfaceElevated = Color(0xFFFFFFFF)
     val SurfaceMuted = Color(0xFFF0F2F6)
     val Outline = Color(0xFFE8EBF0)
     val OutlineStrong = Color(0xFFD8DDE6)
@@ -28,7 +27,6 @@ object MediaHubColors {
 
     // ── 强调色（橙红）：选中 / 主操作 / 当前 ──
     val Accent = Color(0xFFFF5C38)
-    val AccentPressed = Color(0xFFE64A29)
     val AccentContainer = Color(0xFFFFEDE8)
     val OnAccent = Color(0xFFFFFFFF)
 
@@ -41,13 +39,8 @@ object MediaHubColors {
      */
     val Secondary = Color(0xFF5B6B8C)
 
-    // ── 播放器（详情页内的深色区域，独立于全局浅色主题）──
-    val PlayerBackground = Color(0xFF1B1533)
-    val PlayerText = Color(0xFFEAE6F5)
-
     // ── 语义色 ──
     val Error = Color(0xFFD93025)
     val ErrorContainer = Color(0xFFFDECEA)
     val Success = Color(0xFF2E9E6B)
-    val SuccessContainer = Color(0xFFE8F6EF)
 }

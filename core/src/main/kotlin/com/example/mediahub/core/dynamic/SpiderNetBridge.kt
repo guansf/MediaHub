@@ -27,16 +27,11 @@ object SpiderNetBridge {
 
     /**
      * 注入 GET 通道；切回普通源时传 null，避免脚本逃逸后仍能发请求。
-     * POST 通道用 [installPost] 或 [installAll] 一并管理。
+     * POST 通道由 [installAll] 一并管理。
      */
     @JvmStatic
     fun install(impl: HttpGet?) {
         http = impl
-    }
-
-    @JvmStatic
-    fun installPost(impl: HttpPost?) {
-        poster = impl
     }
 
     /** 一次装好两条通道：平台层通常是一个对象同时实现两个接口。 */

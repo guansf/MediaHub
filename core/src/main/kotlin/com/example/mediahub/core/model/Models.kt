@@ -36,12 +36,3 @@ data class Program(
     val start: Long,
     val end: Long,
 )
-
-/** 播放器层唯一输入。平台自行决定用 Media3 还是 mpv 解码。 */
-data class PlayResult(
-    val url: String,
-    val title: String,
-    val headers: Map<String, String> = emptyMap(),
-    val isLive: Boolean = true,
-    val catchupUrl: String? = null,
-)

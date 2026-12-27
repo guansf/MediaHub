@@ -33,9 +33,6 @@ class ConfigRepository(
     /** 加载入口。多仓集合会自动选中第一条线路并递归加载成单仓。 */
     fun load(url: String): ConfigState = loadInternal(url, forceRefresh = false)
 
-    /** 强制刷新（跳过缓存）。 */
-    fun reload(url: String): ConfigState = loadInternal(url, forceRefresh = true)
-
     private fun loadInternal(url: String, forceRefresh: Boolean): ConfigState {
         val key = md5(url)
         val fetched = fetchText(url, key)

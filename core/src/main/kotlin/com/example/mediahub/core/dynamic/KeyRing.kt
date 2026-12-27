@@ -117,9 +117,7 @@ class KeyRing(private val clock: () -> Long = { System.currentTimeMillis() }) {
         val accepted: List<String> = emptyList(),
         val revoked: List<String> = emptyList(),
         val rejected: List<Rejection> = emptyList(),
-    ) {
-        val changed: Boolean get() = accepted.isNotEmpty() || revoked.isNotEmpty()
-    }
+    )
 
     val size: Int get() = keys.size
 
